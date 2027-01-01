@@ -1,0 +1,20 @@
+Package: trustFast
+Title: Fast Trust Region Optimization
+Version: 0.0.0.9000
+Authors@R: c(
+    person("Marcus", "Waldman", role = c("aut", "cre", "cph"),
+           email = "marcus.waldman@cuanschutz.edu"),
+    person(given = c("Charles", "J."), family = "Geyer",
+           role = c("ctb", "cph"),
+           comment = "Author of package 'trust' 0.1-9 (2005, 2008); the algorithm, argument checks and return value of trust_compat(), and the eigenvalue method of the trust region step, are ported from it"))
+Description: Local optimization of a function with known gradient and Hessian
+    by a trust region method written in C. trust_compat() reproduces the
+    function trust() of package 'trust'. trust_fast() asks for the Hessian only
+    at accepted points and solves the trust region problem by Cholesky
+    factorization where the Hessian is positive definite.
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends: R (>= 4.2.0)
+Suggests: testthat (>= 3.0.0), trust
+Config/testthat/edition: 3
+NeedsCompilation: yes

@@ -1,0 +1,7 @@
+^SPEC\.md$
+^trials$
+^bench$
+^\.git$
+^\.gitignore$
+^.*\.Rcheck$
+^.*\.tar\.gz$
