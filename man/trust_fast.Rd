@@ -55,6 +55,10 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
   regression with perfectly separated outcomes it can be a full Newton step.
   A long last step can also mean that the minimum is not unique.
 
+  Changes of the value up to \code{1e-12 * max(1, abs(value))} are taken for possible
+  rounding error, and the gradient then decides whether a step is accepted. Multiply
+  a function whose values are all that small by a constant, and \code{gterm} too.
+
   A Hessian that is not finite, and any return of the wrong type or length, is
   an error.
 }

@@ -34,6 +34,23 @@ double tf_norm(int p, const double *x)
     return sqrt((double) sum);
 }
 
+/* The same number, but correct also where squares overflow or vanish */
+double tf_length(int p, const double *x)
+{
+    long double sum = 0.0;
+    for (int i = 0; i < p; i++) sum += x[i] * x[i];
+    if ((sum > 1e-280 && sum < 1e300) || ISNAN((double) sum)) return sqrt((double) sum);
+
+    const double m = tf_maxabs(p, x);
+    if (m == 0.0 || !R_FINITE(m)) return m;
+    sum = 0.0;
+    for (int i = 0; i < p; i++) {
+        const double u = x[i] / m;
+        sum += u * u;
+    }
+    return m * sqrt((double) sum);
+}
+
 double tf_maxabs(int p, const double *x)
 {
     double m = 0.0;
@@ -103,5 +120,4 @@ void tf_eig_decompose(tf_eig *e, const double *B, const double *g)
     for (size_t j = 0; j < P; j++)
         for (size_t i = 0; i < P; i++) e->a[j + i * P] = e->vec[i + j * P];
     tf_matvec(p, e->a, g, e->gq);
-    e->unit = 1.0;
 }

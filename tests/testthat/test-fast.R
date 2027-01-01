@@ -428,3 +428,115 @@ test_that("the fallback count starts anew with every step", {
   expect_equal(o$n_fallback, 3L); expect_gt(o$iterations, 3L)
   expect_equal(o$status, "converged")
 })
+
+# the calls of the second and third review
+study <- function(f, p = 39, ...) fast(list(f, rep(0, p), 1, 1e6), gterm = 1e-10, iterlim = 1000, ...)
+logcosh <- function(z) abs(z) + log1p(exp(-2 * abs(z))) - log(2)
+
+test_that("steps accepted by value and by gradient do not go round in circles", {
+  # convex; the average of the two gradients takes steps uphill for downhill
+  d <- 1e-5; k <- 1e-12; a <- 20; c0 <- acosh(sqrt(15)) / a
+  f <- function(x) {
+    u <- x[1] / d; z <- a * (u - c0)
+    list(value = k * (0.75 / a * (logcosh(z) - logcosh(-a * c0)) - 0.25 * u) + sum(x[-1]^2) / 2,
+         gradient = c(k / d * (0.75 * tanh(z) - 0.25), x[-1]),
+         hessian = diag(c(k / d^2 * 0.75 * a / cosh(z)^2, rep(1, 38))))
+  }
+  o <- study(f)
+  expect_equal(o$status, "converged"); expect_lt(o$iterations, 60)
+  expect_equal(o$par[1] / d, c0 + atanh(1 / 3) / a, tolerance = 1e-3)
+})
+
+test_that("a gradient that stays the same does not stop the search", {
+  A <- 1e-8; d <- 1e-10; m <- 0.1; L <- 1e5
+  f <- function(x) {
+    u <- x[1] - m; v <- sqrt(d^2 + u^2)
+    list(value = A * (v - sqrt(d^2 + m^2)) + sum(x[-1]^2) / 2 - L * x[2],
+         gradient = c(A * u / v, x[2] - L, x[-(1:2)]),
+         hessian = diag(c(A * d^2 / v^3, rep(1, 38))))
+  }
+  o <- study(f)
+  expect_equal(o$status, "converged"); expect_equal(o$par[1:2], c(m, L))
+})
+
+test_that("many rejected steps in a row do not stop the search", {
+  A <- 1e-8; d <- 1e-14; m <- 1e-12
+  f <- function(x) {
+    z <- (x[1] - m) / d
+    list(value = 1e10 + A * d * (logcosh(z) - logcosh(-m / d)) + sum(x[-1]^2) / 2,
+         gradient = c(A * tanh(z), x[-1]), hessian = diag(c(A / d / cosh(z)^2, rep(1, 38))))
+  }
+  o <- study(f)
+  expect_equal(o$status, "converged"); expect_equal(o$par[1] / m, 1, tolerance = 1e-3)
+})
+
+test_that("very different scales in one problem", {
+  for (K in c(1, 1e165, 1e200, 1e300)) for (tiny in c(0, 1e-310)) {
+    f <- function(x) list(value = x[1]^4 / 4 + x[1] + tiny * x[1]^2 / 2 + K * sum(x[-1]^2) / 2,
+                          gradient = c(x[1]^3 + 1 + tiny * x[1], K * x[-1]),
+                          hessian = diag(c(3 * x[1]^2 + tiny, rep(K, 38))))
+    o <- study(f)
+    expect_equal(o$status, "converged", info = paste(K, tiny))
+    expect_equal(o$par, c(-1, rep(0, 38)), info = paste(K, tiny))
+  }
+  # a multiplier too large for a number is not a solution
+  expect_error(.Call(C_step, matrix(0), 1e308, 0.1), "no usable step")
+})
+
+test_that("a gradient that is all rounding error ends the search", {
+  # gterm = 0 cannot be reached; a duplicated column gives a flat direction
+  for (seed in 1:40) {
+    f <- logistic(5, seed, 200)
+    P <- rbind(diag(5), c(0, 1, 0, 0, 0))
+    flat <- function(b) {
+      o <- f(drop(crossprod(P, b)))
+      list(value = o$value, gradient = drop(P %*% o$gradient), hessian = P %*% o$hessian %*% t(P))
+    }
+    for (pr in list(list(f, rep(0, 5), 1, 100), list(flat, rep(0, 6), 1, 1e6))) {
+      o <- fast(pr, gterm = 0, iterlim = 1000)
+      expect_true(o$status != "iteration limit", info = paste(seed))
+      expect_lt(max(abs(o$gradient)), 1e-10)
+    }
+  }
+})
+
+test_that("a step too short to change the point ends the search without a call", {
+  f <- function(x) list(value = (x - 1e10)^2 * 5e5, gradient = 0.5, hessian = matrix(1e6))
+  o <- fast(list(f, 1e10, 1, 5), gterm = 1e-3)
+  expect_equal(o[c("status", "par", "n_fn", "iterations")],
+               list(status = "no further progress", par = 1e10, n_fn = 1L, iterations = 1L))
+})
+
+test_that("a value that keeps rising is not followed", {
+  # the gradient has the wrong sign; each step raises the value by little
+  f <- function(x) list(value = 1e-13 * x, gradient = -1e-13, hessian = matrix(0))
+  o <- fast(list(f, 0, 1, 1), gterm = 1e-20, iterlim = 1000)
+  expect_equal(o$status, "no further progress")
+  expect_lt(o$value, 1.2e-12)
+})
+
+test_that("negative curvature and a gradient that is all rounding error", {
+  # without a limit on steps that make no progress some of these never end
+  for (seed in 1:200) {
+    set.seed(seed); Q <- qr.Q(qr(matrix(rnorm(100), 10)))
+    A <- Q %*% (seq(-2, 2, length.out = 10) * t(Q)); A <- (A + t(A)) / 2; b <- rnorm(10)
+    f <- function(x) {
+      z <- drop(A %*% x)
+      list(value = sum(x^4) / 4 + sum(x * z) / 2 + sum(b * x), gradient = x^3 + z + b,
+           hessian = A + diag(3 * x^2))
+    }
+    expect_equal(fast(list(f, rep(0, 10), 1, 100), gterm = 0, iterlim = 300)$status,
+                 "no further progress", info = paste(seed))
+  }
+})
+
+test_that("the slope at the new point decides, not the average slope", {
+  # steps of length 1 from 0 to 1, accepted by the value, and from 1 to 2, where the
+  # value does not change; the gradient at 2 is shorter than at 1, not than at 0
+  k <- 1e-13
+  f <- function(g2) function(x) list(value = c(0, -0.5, -0.5)[x + 1] * k,
+                                     gradient = c(-1, -3, g2)[x + 1] * k, hessian = matrix(c(1, 3, 1)[x + 1] * k))
+  end <- function(g2) fast(list(f(g2), 0, 1, 1), gterm = 0, iterlim = 2)$par
+  expect_equal(end(-1), 2)      # still falls at 2
+  expect_equal(end(2), 1)       # rises at 2, although the average slope is negative
+})

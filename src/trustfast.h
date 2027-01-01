@@ -28,7 +28,6 @@ typedef struct {
     int p, lwork, liwork;
     double *val, *vec;          /* eigenvalues, eigenvectors by column */
     double *gq;                 /* t(vec) %*% g */
-    double unit;                /* B = unit * what val says; tf_step rescales */
     double *w;                  /* p numbers, scratch */
     double *a;                  /* p x p, scratch */
     double *work;
@@ -57,6 +56,7 @@ typedef struct {
 size_t tf_square(int p);
 void tf_matvec(int p, const double *A, const double *x, double *y);
 double tf_norm(int p, const double *x);
+double tf_length(int p, const double *x);
 double tf_maxabs(int p, const double *x);
 void tf_eig_alloc(tf_eig *e, int p);
 void tf_eig_decompose(tf_eig *e, const double *B, const double *g);

@@ -5,8 +5,19 @@
 typedef struct {
     int p;
     const double *gq, *beta;
-    double c1, c2, r;
+    double c1, c2, r;           /* c1: 1 / length of gq / beta where beta > 0;
+                                   c2: length of gq where beta = 0 */
+    int port;
+    double *u;                  /* p numbers, scratch; not with port */
 } secular;
+
+/* 1 / length of a vector with the sum of squares given. Where squares overflow
+   or vanish, trust_fast computes the length from x; trust_compat does as trust. */
+static double inverse(double sum, int port, int p, const double *x)
+{
+    if (port || (sum > 1e-280 && sum < 1e300)) return sqrt(1.0 / sum);
+    return 1.0 / tf_length(p, x);
+}
 
 /* 1 / length of the step - 1 / r, as a function of lambda + smallest eigenvalue */
 static double fred(double beep, void *data)
@@ -15,12 +26,13 @@ static double fred(double beep, void *data)
     long double sum = 0.0;
 
     if (beep == 0.0)
-        return z->c2 > 0.0 ? -1.0 / z->r : sqrt(1.0 / z->c1) - 1.0 / z->r;
+        return z->c2 > 0.0 ? -1.0 / z->r : z->c1 - 1.0 / z->r;
     for (int i = 0; i < z->p; i++) {
         const double u = z->gq[i] / (z->beta[i] + beep);
         sum += u * u;
+        if (!z->port) z->u[i] = u;
     }
-    const double v = sqrt(1.0 / (double) sum) - 1.0 / z->r;
+    const double v = inverse((double) sum, z->port, z->p, z->u) - 1.0 / z->r;
     return v > DBL_MAX ? DBL_MAX : v;
 }
 
@@ -49,8 +61,9 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
     if (lmin > 0.0) {
         for (int i = 0; i < p; i++) w[i] = gq[i] / val[i];
         back(e, w, s);
-        const double n = tf_norm(p, s);
-        if (ISNAN(n) || ISNAN(r)) return TF_NAN;
+        const double n = port ? tf_norm(p, s) : tf_length(p, s);
+        if (ISNAN(r) || (port && ISNAN(n))) return TF_NAN;
+        /* without port, NaN means that an element of w is infinite: not inside r */
         if (n <= r) {
             *type = TF_NEWTON;
             *lambda = 0.0;
@@ -74,12 +87,25 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
     const double c1 = (double) s1, c2 = (double) s2, c3 = (double) s3;
     if (ISNAN(c1) || ISNAN(c2) || ISNAN(c3) || ISNAN(r)) return TF_NAN;
 
-    if (c2 > 0.0 || c1 > r * r) {
-        secular z = { p, gq, beta, c1, c2, r };
-        const double dn = sqrt(c2) / r, up = sqrt(c3) / r;
+    /* lengths, and is the one without the lowest eigenvectors above r? */
+    double n1inv = sqrt(1.0 / c1), n2 = sqrt(c2), n3 = sqrt(c3);
+    int far = c1 > r * r;
+    if (!port) {
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : gq[i] / beta[i];
+        const double n1 = tf_length(p, w);
+        n1inv = inverse(c1, 0, p, w);
+        if (!(c1 > 1e-280 && c1 < 1e300)) far = n1 > r;
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? gq[i] : 0.0;
+        n2 = tf_length(p, w);
+        n3 = tf_length(p, gq);
+    }
+
+    if (n2 > 0.0 || far) {
+        secular z = { p, gq, beta, n1inv, n2, r, port, w };
+        const double dn = n2 / r, up = n3 / r;
         const double fup = fred(up, &z);
         double root;
-        *type = c2 == 0.0 ? TF_HARD_EASY : TF_EASY_EASY;
+        *type = n2 == 0.0 ? TF_HARD_EASY : TF_EASY_EASY;
         if (ISNAN(fup)) return TF_NAN;
         if (fup <= 0.0) {
             root = up;
@@ -227,25 +253,6 @@ static int boundary(tf_work *w, const double *B, const double *g, double r,
     return solves(w, B, g, s, lambda);
 }
 
-/* Divides eigenvalues and gradient by a common power of 2, so that the largest
-   of them is near 1 and squares neither overflow nor vanish. The step stays the
-   same, lambda is divided too. Returns the factor that gives lambda back. */
-static double rescale(tf_eig *e)
-{
-    const double m = fmax(tf_maxabs(e->p, e->val), tf_maxabs(e->p, e->gq));
-    int k;
-
-    if (!(m > 0.0) || !R_FINITE(m)) return 1.0;
-    frexp(m, &k);
-    k--;                                /* m / 2^k is in [1, 2) */
-    for (int i = 0; i < e->p; i++) {
-        e->val[i] = ldexp(e->val[i], -k);
-        e->gq[i] = ldexp(e->gq[i], -k);
-    }
-    e->unit = ldexp(e->unit, k);
-    return e->unit;
-}
-
 /* Minimizes g's + s'Bs/2 for length of s <= r. B is read in the lower triangle
    only; B and g must be finite, r > 0. Returns TF_NAN if there is no usable
    step. info->nfact counts the Cholesky factorizations used, with the one of B. */
@@ -281,15 +288,13 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
         tf_eig_decompose(&w->e, B, g);
         w->eig = 1;
     }
-    const double unit = rescale(&w->e);
     /* The root search goes on to rounding level here. The tolerance that trust
        uses is absolute and can be larger than lambda itself. */
     if (tf_eig_step(&w->e, r, DBL_MIN, 0, s, &info->lambda, &info->type) == TF_NAN)
         return TF_NAN;
-    info->lambda *= unit;
     if (!R_FINITE(info->lambda)) return TF_NAN;
     if (info->lambda < 0.0) info->lambda = 0.0;
-    info->norm = tf_norm(p, s);
+    info->norm = tf_length(p, s);
     multiply(w, B, s);
     predict(w, g, s, info);
     return R_FINITE(info->norm) && R_FINITE(info->pred) ? TF_OK : TF_NAN;

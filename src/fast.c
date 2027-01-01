@@ -5,11 +5,11 @@
 enum { ST_CONVERGED = 1, ST_ITERLIM, ST_NOPROGRESS, ST_NOTFINITE };
 
 /* Changes of the value up to ROUNDING * max(1, |value|) may be rounding error:
-   the gradient then decides. Up to EXACT * |value| they certainly are, and the
-   search ends after STALLS rejected steps of that size in a row. */
+   the gradient then decides. */
 #define ROUNDING 1e-12
-#define EXACT (10.0 * DBL_EPSILON)
-#define STALLS 10
+#define MAX_BLIND 20            /* see accept_by_gradient */
+#define MAX_SAME 100
+#define EQUAL 1e-6              /* relative; gradients taken as the same */
 
 typedef struct {
     int p, sign;                /* sign: 1 minimize, -1 maximize */
@@ -140,22 +140,55 @@ static int curvature_ok(tf_work *w, const double *B, const double *g)
     return low >= -p * DBL_EPSILON * fmax(fabs(low), fabs(high));
 }
 
-/* For a step whose change of the value is lost in rounding: accept it? The
-   change then comes from the gradients at both ends, s'(g0 + g1)/2, which is
-   exact for a quadratic. The length of the gradient must fall as well, unless
-   the step leads away from a saddle point. It falls in every step for a convex
-   quadratic; its largest element need not. Sets *ratio to actual / predicted. */
+/* Progress of the gradient while the value may hide the changes */
+typedef struct {
+    double low;                 /* smallest length of the gradient since the last
+                                   change of the value above rounding level */
+    int blind, same;            /* steps accepted since then without a new low:
+                                   the gradient changed, stayed the same */
+    double best;                /* lowest value so far */
+} progress;
+
+/* For a step whose change of the value may be lost in rounding: accept it, by
+   the gradients g0 and g1 at its ends? Yes in two cases.
+   (1) s'g1 <= pred / 4: the function still falls at the end of the step. For a
+   convex function s'g1 is an upper bound of the change, so that the step is as
+   good as one accepted by the value. The length of the gradient must fall too, or
+   the gradient stay the same, unless B has negative curvature. With B positive
+   semidefinite this is true for every step that is short enough.
+   (2) The length of the gradient reaches a new low, and the change s'(g0 + g1)/2,
+   exact for a quadratic, is at least a quarter of the predicted one. This is for
+   Newton steps, where s'g1 is near 0. Such a step can lead uphill.
+   Steps without a new low are limited in number, so that the search cannot go
+   round in circles, or follow a gradient that is all rounding error for ever.
+   Sets *ratio to the change from the gradients / predicted. */
 static int accept_by_gradient(tf_work *w, const double *B, const double *g0,
                               const double *g1, const double *s, double pred,
-                              double *ratio)
+                              progress *pg, double *ratio)
 {
-    const int p = w->p, one = 1;
-    double sum = 0.0;
+    const int p = w->p;
+    double start = 0.0, end = 0.0, moved = 0.0;
 
-    for (int i = 0; i < p; i++) sum += s[i] * (0.5 * g0[i] + 0.5 * g1[i]);
-    *ratio = pred < 0.0 ? sum / pred : R_NegInf;
-    const int down = F77_CALL(dnrm2)(&p, g1, &one) < F77_CALL(dnrm2)(&p, g0, &one);
-    return *ratio >= 0.25 && (down || !curvature_ok(w, B, g0));
+    *ratio = R_NegInf;
+    if (!(pred < 0.0)) return 0;
+    for (int i = 0; i < p; i++) {
+        start += s[i] * g0[i];
+        end += s[i] * g1[i];
+        moved = fmax(moved, fabs(g1[i] - g0[i]));
+    }
+    *ratio = (0.5 * start + 0.5 * end) / pred;
+    const double n = tf_length(p, g1);
+    const int falls = end <= 0.25 * pred;
+    if (falls && moved <= EQUAL * tf_maxabs(p, g0) && pg->same < MAX_SAME) {
+        pg->same++;
+        return 1;
+    }
+    if (n < pg->low) return falls || *ratio >= 0.25;
+    if (!falls || pg->blind >= MAX_BLIND) return 0;
+    if (!curvature_ok(w, B, g0)) pg->low = n;      /* it has to rise here */
+    else if (!(n < tf_length(p, g0))) return 0;
+    pg->blind++;
+    return 1;
 }
 
 /* par: numeric; its attributes go to every argument of fn and hess. parscale:
@@ -188,8 +221,9 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     PROTECT_WITH_INDEX(b.out = R_NilValue, &b.index);
     PROTECT_WITH_INDEX(H, &ih);
 
-    int status = 0, iter = 0, last_boundary = 0, nfallback = 0, stalls = 0;
+    int status = 0, iter = 0, last_boundary = 0, nfallback = 0;
     double last_length = 0.0, gmax = 0.0;
+    progress pg = { 0.0, 0, 0, 0.0 };
 
     memcpy(cur->x, REAL(par), P * sizeof(double));
     if (!call_fn(&pr, cur)) {
@@ -197,6 +231,8 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     } else {
         REPROTECT(H = call_hess(&pr, cur, B), ih);
         gmax = tf_maxabs(p, cur->g);
+        pg.low = tf_length(p, cur->g);
+        pg.best = cur->f;
         if (trace) {
             Rprintf("%5s %16s %10s %10s %10s  %s\n", "iter", "value", "gradient",
                     "radius", "length", "step");
@@ -221,8 +257,15 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             status = ST_NOPROGRESS;
             break;
         }
-        for (size_t i = 0; i < P; i++)
+        int moves = 0;
+        for (size_t i = 0; i < P; i++) {
             trial->x[i] = cur->x[i] + (pr.ps ? s[i] / pr.ps[i] : s[i]);
+            if (trial->x[i] != cur->x[i]) moves = 1;
+        }
+        if (!moves) {                   /* too short for the numbers in x */
+            status = ST_NOPROGRESS;
+            break;
+        }
 
         const int usable = call_fn(&pr, trial);
         if (trial->f == R_NegInf)
@@ -240,10 +283,17 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             const double size = fmax(fabs(change), fabs(info.pred));
             double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
             accept = ratio >= 0.25;
-            if (!accept && size <= small) {
-                accept = accept_by_gradient(&w, B, cur->g, trial->g, s, info.pred, &ratio);
-                if (!accept && size <= EXACT * fabs(cur->f) && ++stalls >= STALLS)
-                    status = ST_NOPROGRESS;
+            /* a value more than that above the best one has really risen */
+            if (!accept && size <= small && trial->f <= pg.best + small)
+                accept = accept_by_gradient(&w, B, cur->g, trial->g, s, info.pred, &pg, &ratio);
+            if (accept) {
+                const double n = tf_length(p, trial->g);
+                pg.best = fmin(pg.best, trial->f);
+                if (size > small) pg.same = 0;
+                if (n < pg.low || size > small) {
+                    pg.low = n;
+                    pg.blind = 0;
+                }
             }
             if (accept && ratio > 0.75 && !interior) r = fmin(2.0 * r, rmax);
         }
@@ -251,14 +301,12 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             Rprintf("%5d %16.9g %10.3g %10.3g %10.3g  %s%s\n", iter, pr.sign * trial->f,
                     newmax, used, info.norm, interior ? "Newton" : "boundary",
                     accept ? "" : ", rejected");
-        if (status) break;
 
         if (accept) {
             point *t = cur; cur = trial; trial = t;
             gmax = newmax;
             last_length = info.norm;
             last_boundary = !interior || info.norm >= used;
-            stalls = 0;
             REPROTECT(H = call_hess(&pr, cur, B), ih);
             tf_work_reset(&w);
         } else {

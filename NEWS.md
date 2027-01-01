@@ -3,9 +3,10 @@
 First version, not released.
 
 * Since commit fc5dce7: `trust_fast()` no longer stops early where a large constant in
-  the value hides its changes, works for functions scaled by factors such as 1e200 or
-  1e-200, and sets `step_boundary` for a Newton step that ends exactly on the radius.
-  Searches whose steps show in the value take the same path as before.
+  the value hides its changes, works for functions with very large, very small or very
+  different scales, ends at once when a step is too short to change the point, and sets `step_boundary` for a Newton step that ends exactly on the radius.
+  Searches whose steps show in the value take the same path as before. Commit c85ebef
+  had a first version of these changes that could go round in circles.
 
 * `trust_compat()`: the function `trust()` of package trust 0.1-9 in C.
 * `trust_fast()`: value and gradient separate from the Hessian, steps by Cholesky
