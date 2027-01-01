@@ -71,6 +71,7 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
 void tf_work_alloc(tf_work *w, int p);
 void tf_work_reset(tf_work *w);
 int tf_cholesky(tf_work *w, const double *B);
+double tf_curvature(tf_work *w, const double *B, const double *s);
 int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
             tf_stepinfo *info);
 

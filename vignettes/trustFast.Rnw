@@ -199,8 +199,8 @@ str(o)
   negative eigenvalue beyond rounding error \\
 \code{"iteration limit"} & \code{iterlim} iterations were not enough. Look at the trace
   before you raise the limit \\
-\code{"no further progress"} & The function changes by no more than rounding error, or
-  shorter and shorter steps did not help. Look at the gradient. If it is small, \code{gterm}
+\code{"no further progress"} & The steps tried from this point did not help, down to steps
+  too short to change the parameters. Look at the gradient. If it is small, \code{gterm}
   was stricter than \code{fn} is accurate. If not, check the derivatives
   (Section~\ref{sec:check}) \\
 \code{"not finite at the start"} & The value or the gradient at \code{par} is not finite \\
@@ -415,6 +415,10 @@ $\rho > 3/4$, step inside & accepted & unchanged \\
 \bottomrule
 \end{tabular}
 \end{center}
+
+There is one exception: when three boundary steps in a row turn back on the one before, the
+radius is set to a quarter of the step. Such steps go to and fro across a narrow direction.
+If you see this in the trace, use \code{parscale}.
 
 A rejected step needs no new Hessian, so \code{hess} is called once at the start and once
 for each accepted step.

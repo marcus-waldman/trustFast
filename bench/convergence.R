@@ -2,6 +2,7 @@
 # One R process; set OPENBLAS_NUM_THREADS=1. Each part takes seconds to a minute.
 #   Rscript bench/convergence.R random           1,500 convex functions, very mixed scales
 #   Rscript bench/convergence.R random 441       one of them, with its path
+#   Rscript bench/convergence.R random 1501 4500   others
 #   Rscript bench/convergence.R kinds            31 kinds of problem, 60 each
 #   Rscript bench/convergence.R noise            8 kinds, 200 each: gradients that are all
 #                                                rounding error, hidden values
@@ -91,10 +92,11 @@ count <- function(kinds, seeds) for (k in kinds) {
 }
 extra <- c("lcosh0", "indef0c")
 switch(arg[1],
-  random = if (is.na(arg[2])) {
-    o <- lapply(1:1500, function(s) solve_random(random(s)))
+  random = if (length(arg) != 2) {
+    seeds <- if (length(arg) == 3) as.integer(arg[2]):as.integer(arg[3]) else 1:1500
+    o <- lapply(seeds, function(s) solve_random(random(s)))
     st <- sapply(o, `[[`, "status")
-    print(table(st)); cat("not converged:", which(st != "converged"), fill = 90)
+    print(table(st)); cat("not converged:", seeds[st != "converged"], fill = 90)
   } else {
     P <- random(as.integer(arg[2])); str(P[-1], digits.d = 15)
     str(solve_random(P, trace = TRUE))

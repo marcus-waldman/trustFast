@@ -71,9 +71,8 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
       has no negative eigenvalue beyond rounding. At a saddle point the search
       goes on.}
     \item{\code{"iteration limit"}}{\code{iterlim} was reached.}
-    \item{\code{"no further progress"}}{changes of the value are down to rounding
-      error and shorter steps do not improve the gradient either, or the steps are too
-      short to change the parameters. Common when \code{gterm} is smaller than the
+    \item{\code{"no further progress"}}{the steps tried from this point did not help,
+      down to steps too short to change the parameters. Common when \code{gterm} is smaller than the
       accuracy of \code{fn} allows; it can also mean that the gradient is wrong.}
     \item{\code{"not finite at the start"}}{the value or the gradient at
       \code{par} is not finite, whatever the sign of the value. \code{hess} was not called.}}}

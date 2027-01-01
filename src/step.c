@@ -4,13 +4,23 @@
 
 typedef struct {
     int p;
-    const double *gq, *beta;
+    const double *gq, *beta, *val;
     double c1, c2, r;           /* c1: 1 / length of gq / beta where beta > 0;
                                    c2: length of gq where beta = 0 */
     int port;
     double *u;                  /* p numbers, scratch; not with port */
-    double unit;                /* beta, c2 and lambda are multiplied by this */
 } secular;
+
+/* gq[i] / (beta[i] + beep), where beta[i] = val[i] - smallest eigenvalue, also if
+   beta[i] overflows (not with port). Numbers are halved only then: the small ones
+   stay exact. */
+static double quotient(const double *gq, const double *beta, const double *val, int p,
+                       int i, double beep, int port)
+{
+    const double d = beta[i] + beep;
+    if (port || d <= DBL_MAX) return gq[i] / d;
+    return 0.5 * gq[i] / (0.5 * val[i] - 0.5 * val[p - 1] + 0.5 * beep);
+}
 
 /* 1 / length of a vector with the sum of squares given. Where squares overflow
    or vanish, trust_fast computes the length from x; trust_compat does as trust. */
@@ -29,7 +39,7 @@ static double fred(double beep, void *data)
     if (beep == 0.0)
         return z->c2 > 0.0 ? -1.0 / z->r : z->c1 - 1.0 / z->r;
     for (int i = 0; i < z->p; i++) {
-        const double u = z->unit * z->gq[i] / (z->beta[i] + beep);
+        const double u = quotient(z->gq, z->beta, z->val, z->p, i, beep, z->port);
         sum += u * u;
         if (!z->port) z->u[i] = u;
     }
@@ -72,21 +82,16 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
         }
     }
 
-    /* Differences of eigenvalues, and lengths of the gradient, could overflow
-       where the largest numbers are close to the limit. Otherwise nothing is
-       scaled: that would lose small numbers. */
-    const double unit = !port && fmax(tf_maxabs(p, val), tf_maxabs(p, gq)) > 1e300
-        ? 1.0 / 1024.0 : 1.0;
     long double s1 = 0.0, s2 = 0.0, s3 = 0.0;
     int imin = -1;
     for (int i = 0; i < p; i++) {
-        beta[i] = unit * val[i] - unit * lmin;
+        beta[i] = val[i] - lmin;
         s3 += gq[i] * gq[i];
         if (beta[i] == 0.0) {
             if (imin < 0) imin = i;
             s2 += gq[i] * gq[i];
         } else {
-            const double u = unit * gq[i] / beta[i];
+            const double u = quotient(gq, beta, val, p, i, 0.0, port);
             s1 += u * u;
         }
     }
@@ -97,23 +102,27 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
     double n1inv = sqrt(1.0 / c1), n2 = sqrt(c2), n3 = sqrt(c3);
     int far = c1 > r * r;
     if (!port) {
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : unit * gq[i] / beta[i];
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : quotient(gq, beta, val, p, i, 0.0, port);
         const double n1 = tf_length(p, w);
         n1inv = inverse(c1, 0, p, w);
         if (!(c1 > 1e-280 && c1 < 1e300)) far = n1 > r;
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? unit * gq[i] : 0.0;
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? gq[i] : 0.0;
         n2 = tf_length(p, w);
-        for (int i = 0; i < p; i++) w[i] = unit * gq[i];
-        n3 = tf_length(p, w);
+        n3 = tf_length(p, gq);
     }
 
     if (n2 > 0.0 || far) {
-        secular z = { p, gq, beta, n1inv, n2, r, port, w, unit };
-        const double dn = n2 / r, up = n3 / r;
+        secular z = { p, gq, beta, val, n1inv, n2, r, port, w };
+        double dn = n2 / r, up = n3 / r;
+        if (!port) {
+            dn = fmin(dn, DBL_MAX);
+            up = fmin(up, DBL_MAX);
+        }
         const double fup = fred(up, &z);
         double root;
         *type = n2 == 0.0 ? TF_HARD_EASY : TF_EASY_EASY;
         if (ISNAN(fup)) return TF_NAN;
+        if (!port && up == DBL_MAX && fup < 0.0) return TF_NAN;    /* above any number */
         if (fup <= 0.0) {
             root = up;
         } else {
@@ -123,17 +132,21 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
                 : tf_zero(fred, &z, dn, up, fdn, fup, tol, 1000, &ok);
         }
         for (int i = 0; i < p; i++) 
-            w[i] = !port && gq[i] == 0.0 ? 0.0 : unit * gq[i] / (beta[i] + root);
+            w[i] = !port && gq[i] == 0.0 ? 0.0 : quotient(gq, beta, val, p, i, root, port);
         back(e, w, s);
-        *lambda = root / unit - lmin;
+        *lambda = root - lmin;
     } else {
         *type = TF_HARD_HARD;
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : unit * gq[i] / beta[i];
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : quotient(gq, beta, val, p, i, 0.0, port);
         back(e, w, s);
         long double sum = 0.0;
         for (int i = 0; i < p; i++) sum += s[i] * s[i];
         const double left = r * r - (double) sum;
-        const double u = sqrt(!port && left < 0.0 ? 0.0 : left);
+        double u = sqrt(!port && left < 0.0 ? 0.0 : left);
+        if (!port && !(r * r > 1e-280 && r * r < 1e300)) {
+            const double q = tf_length(p, s) / r;
+            u = q < 1.0 ? r * sqrt((1.0 - q) * (1.0 + q)) : 0.0;
+        }
         if (ISNAN(u)) return TF_NAN;
         if (u > 0.0) {
             const double *v = e->vec + (size_t) imin * (size_t) p;
@@ -203,6 +216,15 @@ static void multiply(tf_work *w, const double *B, const double *s)
     const double d1 = 1.0, d0 = 0.0;
 
     F77_CALL(dsymv)("L", &w->p, &d1, B, &w->p, s, &one, &d0, w->bs, &one FCONE);
+}
+
+/* s'Bs */
+double tf_curvature(tf_work *w, const double *B, const double *s)
+{
+    double sum = 0.0;
+    multiply(w, B, s);
+    for (int i = 0; i < w->p; i++) sum += s[i] * w->bs[i];
+    return sum;
 }
 
 /* Does s solve (B + lambda I)s = -g? Leaves B s in w->bs. */

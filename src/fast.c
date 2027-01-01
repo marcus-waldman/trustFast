@@ -9,9 +9,9 @@ enum { ST_CONVERGED = 1, ST_ITERLIM, ST_NOPROGRESS, ST_NOTFINITE };
    EXACT * max(1, |value|) they are to be expected in any function. */
 #define ROUNDING 1e-12
 #define EXACT (10.0 * DBL_EPSILON)
-#define MAX_REJECT 40           /* rejected steps in a row; radius / 1e24 */
 #define MAX_BLIND 20            /* see accept_by_gradient */
 #define MAX_SAME 100
+#define ZIGZAG 3                /* steps to and fro before the radius shrinks */
 #define EQUAL 1e-6              /* relative; gradients taken as the same */
 
 typedef struct {
@@ -168,21 +168,24 @@ typedef struct {
    Newton steps, where s'g1 is near 0.
    Steps without a new low are limited in number, so that the search cannot go
    round in circles, or follow a gradient that is all rounding error for ever.
+   s must be the difference of the two points as they are stored, not the step
+   that was asked for: where rounding takes parts of it away, the slope along the
+   other one says nothing. The predicted change is the one for s.
    Sets *ratio to the change from the gradients / predicted. */
 static int accept_by_gradient(tf_work *w, const double *B, const double *g0,
-                              const double *g1, const double *s, double pred,
-                              double change, int flat, progress *pg, double *ratio)
+                              const double *g1, const double *s, double change, int flat, progress *pg, double *ratio)
 {
     const int p = w->p;
     double start = 0.0, end = 0.0, moved = 0.0;
 
     *ratio = R_NegInf;
-    if (!(pred < 0.0)) return 0;
     for (int i = 0; i < p; i++) {
         start += s[i] * g0[i];
         end += s[i] * g1[i];
         moved = fmax(moved, fabs(g1[i] - g0[i]));
     }
+    const double pred = start + 0.5 * tf_curvature(w, B, s);
+    if (!(pred < 0.0)) return 0;
     *ratio = (0.5 * start + 0.5 * end) / pred;
     const double n = tf_length(p, g1);
     const int falls = end <= 0.25 * pred;
@@ -224,6 +227,8 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     a.g = (double *) R_alloc(P, sizeof(double));
     b.x = (double *) R_alloc(P, sizeof(double));
     b.g = (double *) R_alloc(P, sizeof(double));
+    double *before = (double *) R_alloc(P, sizeof(double));
+    memset(before, 0, P * sizeof(double));
     tf_work_alloc(&w, p);
 
     PROTECT_INDEX ih;
@@ -232,7 +237,7 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     PROTECT_WITH_INDEX(b.out = R_NilValue, &b.index);
     PROTECT_WITH_INDEX(H, &ih);
 
-    int status = 0, iter = 0, last_boundary = 0, nfallback = 0, rejected = 0;
+    int status = 0, iter = 0, last_boundary = 0, nfallback = 0, turns = 0;
     double last_length = 0.0, gmax = 0.0;
     progress pg = { 0.0, 0, 0, 0.0 };
 
@@ -295,11 +300,16 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
             accept = ratio >= 0.25;
             /* a value more than that above the best one has really risen */
-            if (!accept && size <= small && trial->f <= pg.best + small)
-                accept = accept_by_gradient(&w, B, cur->g, trial->g, s, info.pred,
-                                            change, trial->f - pg.best
+            if (!accept && size <= small && trial->f <= pg.best + small) {
+                for (size_t i = 0; i < P; i++) {
+                    s[i] = trial->x[i] - cur->x[i];
+                    if (pr.ps) s[i] *= pr.ps[i];
+                }
+                accept = accept_by_gradient(&w, B, cur->g, trial->g, s, change,
+                                            trial->f - pg.best
                                             <= EXACT * fmax(1.0, fabs(cur->f)),
                                             &pg, &ratio);
+            }
             if (accept) {
                 const double n = tf_length(p, trial->g);
                 pg.best = fmin(pg.best, trial->f);
@@ -321,14 +331,27 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             gmax = newmax;
             last_length = info.norm;
             last_boundary = !interior || info.norm >= used;
-            rejected = 0;
+            /* Steps to and fro at the same radius: a narrow direction is crossed
+               again and again, and the others hardly move. A shorter radius lets
+               the narrow one settle. */
+            double turn = 0.0;
+            for (size_t i = 0; i < P; i++) {
+                turn += s[i] * before[i];
+                before[i] = s[i];
+            }
+            turns = !interior && r == used && turn < 0.0 ? turns + 1 : 0;
+            if (turns >= ZIGZAG) {
+                r = info.norm / 4.0;
+                turns = 0;
+            }
             REPROTECT(H = call_hess(&pr, cur, B), ih);
             tf_work_reset(&w);
         } else {
-            /* No lower limit for the radius: the step may have to be far shorter
-               than the numbers in x. Steps too short for them end the search above. */
+            /* No lower limit for the radius, and none for rejected steps in a row:
+               neither shows that shorter steps are useless. Steps too short to
+               change x end the search above. */
             r = info.norm / 4.0;
-            if (++rejected >= MAX_REJECT || !(r > 0.0)) status = ST_NOPROGRESS;
+            if (!(r > 0.0)) status = ST_NOPROGRESS;
         }
     }
 

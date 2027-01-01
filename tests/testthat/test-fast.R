@@ -594,8 +594,8 @@ test_that("the radius may become far smaller than the parameters' unit", {
   expect_equal(o$status, "converged")
   expect_equal(o$par[1] / d, atanh(0.88) - z0, tolerance = 0.01)
   # a gradient that is wrong at 0, where every step changes the point
-  o <- fast(list(function(x) list(value = abs(x), gradient = 1, hessian = matrix(1)), 0, 1, 5))
-  expect_equal(o$status, "no further progress"); expect_lt(o$iterations, 100)
+  o <- fast(list(function(x) list(value = abs(x), gradient = 1, hessian = matrix(1)), 0, 1, 5), iterlim = 1000)
+  expect_equal(o$status, "no further progress")
 })
 
 test_that("steps near the largest and the smallest numbers", {
@@ -615,7 +615,7 @@ test_that("steps near the largest and the smallest numbers", {
   expect_equal(step(Q %*% (c(1, 2, 3, 4) * 1e-310 * t(Q)), g, 1)$step[, 1], -g / 2)
 })
 
-test_that("three hard convex problems that an earlier version solved", {
+test_that("four hard convex problems that an earlier version solved", {
   # seeds of bench/convergence.R
   random <- function(s) {
     set.seed(s)
@@ -631,12 +631,14 @@ test_that("three hard convex problems that an earlier version solved", {
            hessian = (H + t(H)) / 2)
     }, p = p, d = d, limit = 1e-4 * K * min(A))
   }
-  for (s in c(510, 686)) {
+  for (s in c(123, 441, 510, 686)) {
     P <- random(s)
     o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit, iterlim = 1000)
     expect_equal(o$status, "converged", info = paste(s))
+    # 123 and 441: steps to and fro across the narrowest direction
+    if (s < 500) expect_lt(o$iterations, 200)
   }
-  # parameters on scales from 1e-9 to 1: parscale is needed
+  # the same with parscale, and the limit for the gradient as it was
   P <- random(441)
   o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit * min(P$d) / 10, iterlim = 1000,
             parscale = 1 / P$d)
@@ -652,6 +654,48 @@ test_that("a step is never longer than the radius, and rejected steps end the se
   # no step from 0 is any good, however short
   f <- function(x) list(value = if (x == 0) 0 else 1, gradient = 1, hessian = matrix(1))
   o <- fast(list(f, 0, 1, 1), iterlim = 1000)
-  expect_equal(o[c("status", "iterations", "par")],
-               list(status = "no further progress", iterations = 40L, par = 0))
+  expect_equal(o[c("status", "par")], list(status = "no further progress", par = 0))
+  expect_equal(fast(list(f, 1e-3, 1, 1), iterlim = 1000)$status, "no further progress")
+})
+
+test_that("the gradient decides along the step that was made, not the one asked for", {
+  # rounding in par + step takes away two of its three parts; what is left leads uphill
+  d <- 2^-53; X <- c(1, 1 / 32, 1); b <- c(-4.5083, 0.7613, 10.764)
+  H <- matrix(c(17.01, -20, -12, -20, 32.01, 0, -12, 0, 32.01), 3)
+  for (case in list(c(1e-13, 0), c(1e-10, -600))) {
+    k <- case[1]
+    f <- function(x) {
+      u <- (x - X) / d
+      list(value = case[2] + k * (sum(u * (H %*% u)) / 2 + sum(b * u)),
+           gradient = k / d * (drop(H %*% u) + b), hessian = k * H / d^2)
+    }
+    o <- fast(list(f, X, 1, 1e6), gterm = 1e-10)
+    expect_lte(o$value, case[2])
+  }
+})
+
+test_that("more than 40 rejected steps in a row", {
+  for (d in c(1e-28, 1e-30)) {
+    f <- function(x) {
+      z <- x[1] / d - 100
+      list(value = logcosh(z) - logcosh(-100) + 1e-12 * sum(x^2) / 2,
+           gradient = c(tanh(z) / d, rep(0, 38)) + 1e-12 * x,
+           hessian = diag(c(1 / d^2 / cosh(z)^2 + 1e-12, rep(1e-12, 38))))
+    }
+    o <- study(f)
+    expect_equal(o$status, "converged"); expect_equal(o$par[1] / d, 100)
+  }
+})
+
+test_that("the smallest numbers next to the largest, and extreme radii", {
+  step <- function(B, g, r) .Call(C_step, B, g, r)
+  for (g in c(-5e-324, 5e-324, -1e-323)) {
+    o <- step(diag(c(0, 1e301)), c(g, 0), 1)
+    expect_equal(o$step[, 1], c(-sign(g), 0)); expect_lt(o$pred, 0)
+  }
+  # gradient zero, negative curvature: to the boundary, whatever the radius
+  o <- step(matrix(-1e200), 0, 1e-200)
+  expect_equal(abs(o$step[1]) / 1e-200, 1); expect_equal(o$pred / -5e-201, 1)
+  o <- step(matrix(-1e-200), 0, 1e160)
+  expect_equal(abs(o$step[1]) / 1e160, 1); expect_equal(o$pred / -5e119, 1)
 })
