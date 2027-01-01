@@ -241,19 +241,24 @@ test_that("trace prints one line for each iteration", {
   expect_match(out, "rejected", all = FALSE)
 })
 
-test_that("the functions may call trust_fast themselves, and an interrupt gets through", {
+test_that("the functions may call trust_fast themselves", {
   inner <- function(x) { fast(problems()$rosenbrock); rosenbrock(x) }
   expect_equal(fast(list(inner, c(3, 1), 1, 5))$par, c(1, 1))
-  stop_now <- failing(rosenbrock, 3, function(o) stop(structure(class = c("interrupt", "condition"),
-                                                                list(message = "", call = NULL))))
-  expect_equal(tryCatch(fast(list(stop_now, c(3, 1), 1, 5)), interrupt = function(e) "caught"), "caught")
+})
+
+test_that("an interrupt gets through", {
+  skip_on_os("windows")
+  press <- function() failing(rosenbrock, 3, function(o) { tools::pskill(Sys.getpid(), tools::SIGINT); o })
+  h <- function(x) rosenbrock(x)$hessian
+  for (run in list(function(f) trust_fast(f, h, c(3, 1), 1, 5), function(f) trust_compat(f, c(3, 1), 1, 5)))
+    expect_equal(tryCatch({ run(press()); "missed" }, interrupt = function(e) "caught"), "caught")
+  expect_equal(trust_fast(rosenbrock, h, c(3, 1), 1, 5)$status, "converged")
 })
 
 test_that("garbage collection at every allocation", {
   f <- logistic(3, 1, 20)
   want <- list(fast(list(f, rep(0, 3), 0.5, 10))$par, trust_compat(f, rep(0, 3), 0.5, 10, blather = TRUE))
   fn <- function(x) f(x)[1:2]; h <- function(x, out) f(x)$hessian
-  # integer and named results take the paths that allocate most
   gctorture(TRUE); on.exit(gctorture(FALSE))
   a <- trust_fast(fn, h, rep(0, 3), 0.5, 10)
   b <- trust_compat(f, rep(0, 3), 0.5, 10, blather = TRUE)
@@ -267,4 +272,66 @@ test_that("an objective for trust works without being split", {
   o <- trust_fast(f, function(x, out) out$hessian, c(3, 1), 1, 5)
   expect_equal(o$status, "converged")
   expect_equal(n, o$n_fn)
+})
+
+test_that("a step is accepted from a quarter of the predicted decrease on", {
+  # from 0 the Newton step is 1 and the predicted decrease 1/2
+  f <- function(q) function(x) list(value = if (x == 0) 0 else -q / 2, gradient = x - 1, hessian = matrix(1))
+  for (q in c(0.01, 0.2, 0.249)) {
+    o <- fast(list(f(q), 0, 2, 5), iterlim = 1)
+    expect_equal(c(o$par, o$radius, o$n_hess), c(0, 0.25, 1))
+  }
+  for (q in c(0.251, 0.5, 2)) {
+    o <- fast(list(f(q), 0, 2, 5), iterlim = 1)
+    expect_equal(c(o$par, o$radius, o$n_hess), c(1, 2, 2))
+  }
+})
+
+# value * k + c, with gradient and Hessian to match
+change <- function(f, k = 1, c = 0) {
+  force(f); force(k); force(c)
+  function(x) { o <- f(x); list(value = o$value * k + c, gradient = o$gradient * k, hessian = o$hessian * k) }
+}
+
+test_that("a large constant or a small factor does not stop the search early", {
+  for (start in list(c(3, 1), c(-1.2, 1))) {
+    for (c in c(1e8, 1e10, -1e10)) {
+      o <- fast(list(change(rosenbrock, c = c), start, 1, 5))
+      expect_equal(o$status, "converged", info = c)
+      expect_equal(o$par, c(1, 1), tolerance = 1e-5)
+    }
+    for (k in c(1e-10, 1e-12, 1e-100, 1e100)) {
+      o <- fast(list(change(rosenbrock, k), start, 1, 5), gterm = 1e-6 * k)
+      expect_equal(o$status, "converged", info = k)
+      expect_equal(o$par, c(1, 1), tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("a value that cancels to about zero, with a strict limit", {
+  for (seed in 1:12) {
+    f <- logistic(5, seed, 5000)
+    v <- fast(list(f, rep(0, 5), 1, 100), gterm = 1e-4)$value
+    o <- fast(list(change(f, c = -v), rep(0, 5), 1, 100), gterm = 1e-9)
+    expect_equal(o$status, "converged", info = seed)
+  }
+})
+
+test_that("a very small radius at the start grows", {
+  for (r in 10^-c(8, 13, 15))
+    expect_equal(fast(list(rosenbrock, c(-1.2, 1), r, 5), iterlim = 200)$status, "converged")
+})
+
+test_that("a series of problems: the radius after an end without progress", {
+  # as the help page advises: the last radius, but not below the first one
+  bad <- 0
+  for (seed in 1:20) {
+    f <- logistic(5, seed, 200)
+    noisy <- function(x) { o <- f(x); o$value <- o$value + 1e-8 * runif(1, -1, 1); o }
+    a <- fast(list(noisy, rep(0, 5), 1, 100), gterm = 1e-9)
+    bad <- bad + (a$radius < 1e-6)
+    b <- fast(list(logistic(5, seed + 100, 200), a$par, max(a$radius, 1), 100))
+    expect_equal(b$status, "converged")
+  }
+  expect_gt(bad, 0)
 })

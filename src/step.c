@@ -32,10 +32,13 @@ static void back(const tf_eig *e, const double *w, double *s)
 }
 
 /* Step for the decomposition in e and the radius r. tol is the tolerance of
-   the root search in the sense of uniroot. Returns TF_NAN where a comparison
+   the root search in the sense of uniroot. Between the two hard cases rounding
+   can give 0/0 or the root of a negative number: with port the result is then
+   NaN, as in trust, otherwise the limit, which is a good step. Returns TF_NAN where a comparison
    in trust would be one with NaN, TF_NOROOT if the root search did not end
    (the step is then that of the last point). */
-int tf_eig_step(tf_eig *e, double r, double tol, double *s, double *lambda, int *type)
+int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *lambda,
+                int *type)
 {
     const int p = e->p;
     double *w = e->w, *beta = e->a;     /* both free after the decomposition */
@@ -86,7 +89,8 @@ int tf_eig_step(tf_eig *e, double r, double tol, double *s, double *lambda, int 
             root = fdn >= 0.0 ? dn
                 : tf_zero(fred, &z, dn, up, fdn, fup, tol / 2.0, 1000, &ok);
         }
-        for (int i = 0; i < p; i++) w[i] = gq[i] / (beta[i] + root);
+        for (int i = 0; i < p; i++) 
+            w[i] = !port && gq[i] == 0.0 ? 0.0 : gq[i] / (beta[i] + root);
         back(e, w, s);
         *lambda = root - lmin;
     } else {
@@ -95,7 +99,8 @@ int tf_eig_step(tf_eig *e, double r, double tol, double *s, double *lambda, int 
         back(e, w, s);
         long double sum = 0.0;
         for (int i = 0; i < p; i++) sum += s[i] * s[i];
-        const double u = sqrt(r * r - (double) sum);
+        const double left = r * r - (double) sum;
+        const double u = sqrt(!port && left < 0.0 ? 0.0 : left);
         if (ISNAN(u)) return TF_NAN;
         if (u > 0.0) {
             const double *v = e->vec + (size_t) imin * (size_t) p;
@@ -257,7 +262,7 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
     }
     /* The root search goes on to rounding level here. The tolerance that trust
        uses is absolute and can be larger than lambda itself. */
-    if (tf_eig_step(&w->e, r, DBL_MIN, s, &info->lambda, &info->type) == TF_NAN)
+    if (tf_eig_step(&w->e, r, DBL_MIN, 0, s, &info->lambda, &info->type) == TF_NAN)
         return TF_NAN;
     if (info->lambda < 0.0) info->lambda = 0.0;
     info->norm = tf_norm(p, s);

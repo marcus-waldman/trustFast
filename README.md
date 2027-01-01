@@ -52,8 +52,10 @@ o$par
   gradient can still become small while the parameters grow. A long last step
   on the boundary (`step_length`, `step_boundary`) is the usual sign.
 - **Only the lower triangle of the Hessian is read.**
-- **A series of similar problems:** pass `par` and `radius` of the last result as
-  `par` and `rinit`.
+- **A series of similar problems:** start from the last result, with
+  `par = last$par` and `rinit = max(last$radius, r0)`, where `r0` is the radius you
+  would use without it. After `"no further progress"` the radius can be as small
+  as rounding error, and a solve that starts from it ends at once.
 - **An objective in C:** call it with `.Call` inside `fn` and `hess`.
 
 ## Coming from `trust`
@@ -71,6 +73,8 @@ to `trust_fast`:
 | result `argument` | `par` |
 | result `converged` | `status == "converged"` |
 | value `NaN` is an error | the point is rejected |
+| start not finite: error "parinit not feasible" | status `"not finite at the start"` |
+| radius after a rejected step: a quarter of the radius | a quarter of the step length |
 | an error in the objective is caught and returned | it stops the call |
 
 An objective written for `trust` works without being split, at the price of
@@ -83,12 +87,12 @@ o <- trust_fast(objfun, function(x, out) out$hessian, parinit, rinit, rmax)
 ## Speed
 
 Median time per solve compared with `trust`, 40 parameters, 50 invented problems,
-one thread, one run on one workstation:
+one thread, one workstation:
 
 | Problem | Time in the package alone | Whole solve |
 |---|---|---|
-| Logistic regression, few rows | 11 times faster | 4.5 times |
-| Logistic regression, 2,000 rows | 12 times | 1.9 times |
+| Logistic regression, few rows | 11 times faster | 4.6 times |
+| Logistic regression, 2,000 rows | 12 times | 2.0 times |
 | Hessian with many negative eigenvalues | 2.8 times | 2.6 times |
 
 The more the objective itself costs, the smaller the gain. The stopping rules of

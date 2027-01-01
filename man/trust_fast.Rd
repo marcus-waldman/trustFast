@@ -17,7 +17,9 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
     parameter). The list may hold further elements; see \code{hess}. Where the
     function is not defined, it may return \code{list(value = Inf)}
     (\code{-Inf} when maximizing) or a value that is \code{NA} or \code{NaN};
-    such a point is rejected.}
+    such a point is rejected, and so is one with a gradient that is not finite.
+    \code{-Inf} (\code{Inf} when maximizing) at a trial point is an error: the
+    function then has no minimum (maximum).}
   \item{hess}{function that returns the Hessian, a numeric matrix. If it has an
     argument named \code{out}, it is called as \code{hess(par, out = )} with
     the whole list that \code{fn} returned at the same point, so that nothing
@@ -40,7 +42,11 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
   their environment.
 
   For a series of similar problems, pass \code{par} and \code{radius} of the
-  last result as \code{par} and \code{rinit}.
+  last result as \code{par} and \code{rinit}, but do not let the radius fall
+  below the one of the first problem: \code{rinit = max(last$radius, r0)}. After
+  \code{"no further progress"} the radius can be as small as rounding error, and
+  a solve that starts from it ends at once. A radius that is too large costs
+  only a few calls of \code{fn}.
 
   \strong{The method does not show that a minimum exists.} Where none exists,
   the gradient can still fall below \code{gterm} while the parameters grow, and
@@ -60,10 +66,11 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
       goes on.}
     \item{\code{"iteration limit"}}{\code{iterlim} was reached.}
     \item{\code{"no further progress"}}{changes of the value are down to rounding
-      error, or the radius is. Common when \code{gterm} is smaller than the
+      error and the gradient does not fall any more, or the radius is down to
+      rounding error. Common when \code{gterm} is smaller than the
       accuracy of \code{fn} allows; it can also mean that the gradient is wrong.}
     \item{\code{"not finite at the start"}}{the value or the gradient at
-      \code{par} is not finite. \code{hess} was not called.}}}
+      \code{par} is not finite, whatever the sign of the value. \code{hess} was not called.}}}
   \item{iterations}{number of iterations.}
   \item{radius}{the radius at the end.}
   \item{n_fn, n_hess}{number of calls of \code{fn} and of \code{hess}.}

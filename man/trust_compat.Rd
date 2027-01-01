@@ -19,7 +19,8 @@ trust_compat(objfun, parinit, rinit, rmax, parscale, iterlim = 100,
     \code{list(value = Inf)}, or \code{-Inf} when maximizing.}
   \item{parinit}{start, a numeric vector.}
   \item{rinit, rmax}{radius of the trust region at the start, and the largest
-    radius allowed.}
+    radius allowed. As in \code{trust()}, \code{rmax} may be missing as long as
+    the radius never has to grow.}
   \item{parscale}{one positive number for each parameter: the solver works with
     \code{parinit * parscale}. May be missing.}
   \item{iterlim}{largest number of iterations.}
@@ -33,8 +34,15 @@ trust_compat(objfun, parinit, rinit, rmax, parscale, iterlim = 100,
   The steps use the eigendecomposition of the Hessian, as in \code{trust()}.
   The root search for steps on the boundary has the tolerance of
   \code{\link{uniroot}} but is separate code, so that numbers can differ from
-  those of \code{trust()} within that tolerance. Names that \code{objfun} puts
-  on its value do not appear in \code{rho}, \code{valpath} and \code{valtry}.
+  those of \code{trust()}. That tolerance is for the root, so points along the
+  path can differ by more; end points agree far more closely. Names that
+  \code{objfun} puts on its value, and names of \code{parscale}, do not appear in
+  \code{rho}, \code{valpath} and \code{valtry}.
+
+  Arguments and returns of unusual types are treated more strictly or less
+  strictly than in \code{trust()} in a few cases. \code{rinit}, \code{rmax},
+  \code{fterm} and \code{mterm} must each be one number, and \code{objfun} must
+  return an ordinary list. A gradient with dimensions is accepted.
 
   An error in \code{objfun} is caught, and returned as the element \code{error}.
 }

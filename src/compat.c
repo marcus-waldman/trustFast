@@ -138,7 +138,8 @@ SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP r
 {
     const int d = LENGTH(par), minimize = asLogical(minimize_);
     const int rescale = parscale != R_NilValue;
-    const double rmax = asReal(rmax_), fterm = asReal(fterm_), mterm = asReal(mterm_);
+    const int no_rmax = rmax_ == R_NilValue;  /* an error only when needed */
+    const double rmax = no_rmax ? NA_REAL : asReal(rmax_), fterm = asReal(fterm_), mterm = asReal(mterm_);
     const double *ps = rescale ? REAL(parscale) : NULL;
     const size_t P = (size_t) d;
     double r = asReal(rinit);
@@ -211,7 +212,7 @@ SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP r
 
         double lambda;
         int type;
-        const int code = tf_eig_step(&e, r, pow(DBL_EPSILON, 0.25), s, &lambda, &type);
+        const int code = tf_eig_step(&e, r, pow(DBL_EPSILON, 0.25), 1, s, &lambda, &type);
         if (code == TF_NAN) error(NAN_COMPARISON);
         if (code == TF_NOROOT) warning("_NOT_ converged in %d iterations", 1000);
 
@@ -257,7 +258,10 @@ SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP r
                 r = r / 4;
             } else {
                 accept = move = 1;
-                if (rho > 0.75 && type != TF_NEWTON) r = 2 * r < rmax ? 2 * r : rmax;
+                if (rho > 0.75 && type != TF_NEWTON) {
+                    if (no_rmax) error("argument \"rmax\" is missing, with no default");
+                    r = 2 * r < rmax ? 2 * r : rmax;
+                }
             }
         }
         if (b.on) {

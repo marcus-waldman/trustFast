@@ -1,6 +1,6 @@
-# trustFast: specification, draft v0.8
+# trustFast: specification, draft v0.9
 
-Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. Steps 1 to 3 of section 10 are built; **section 12 lists what v0.8 changed and measured.** Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
+Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. The package is built and reviewed; **section 12 lists what the build and the review changed, and the measurements.** Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
 
 ## 1. Purpose
 
@@ -23,7 +23,7 @@ A fast, general trust region optimizer as an R package, written in C **(PI)**. I
 - **The rest in C.** The root search for the boundary step takes about 35 us in R, and the checks and bookkeeping more. `trust` alone takes about 1.4 to 1.7 ms per solve with 39 parameters (5 to 8 steps). Moving the code to C without changing the eigendecomposition would leave most of that.
 - **Fewer evaluations.** `trust` asks for value, gradient and Hessian at every trial point, also where the step is then rejected, and once more at the end. Here the Hessian is asked for only at the start and at accepted points, and nothing is computed twice. In a test problem with 39 parameters this means 6 Hessians per solve instead of 8 (not counting one of the 6, at the end point, gave the 5 of earlier drafts).
 
-For a series of similar problems, pass the parameters and the radius of the previous result as `par` and `rinit`. No other feature is needed.
+For a series of similar problems, pass the parameters of the previous result as `par` and its radius as `rinit`, but not below the radius of the first problem (section 12). No other feature is needed.
 
 ## 3. Scope
 
@@ -61,7 +61,7 @@ For a series of similar problems, pass the parameters and the radius of the prev
    - **Boundary step.** If it exists and the step is too long: Newton's method on the length of the step, starting from lambda = 0, with one Cholesky factorization of B + lambda I each time (More and Sorensen; to be verified before the method is cited). It ends when the length is within 0.001 of the radius, relative.
    - **Fallback:** the eigendecomposition and the method of `trust`, with the "hard case", using the same code as `trust_compat`. It is used if the factorization fails; if the largest element of (B + lambda I)s + g exceeds 1e-6 times the largest element of g; or if 20 factorizations do not reach the radius. The decomposition is kept, so that a rejected step at the same point reuses it.
 2. Value and gradient at the trial point. Worse than any number (+Inf when minimizing) or not a number, or a gradient that is not finite: reject. Infinitely good (-Inf when minimizing): error, the function has no minimum.
-3. Ratio of the actual to the predicted decrease. When both are at most 1e-12 x max(1, absolute value) in size, the ratio means nothing: accept if the largest gradient element falls, otherwise stop with "no further progress".
+3. Ratio of the actual to the predicted decrease. When it is below 1/4 although both are at most 1e-12 x max(1, absolute value) in size, rounding may be the reason: accept if the largest gradient element falls, and double the radius after a step on the boundary. If it does not fall and both are at most 10 x machine precision x absolute value, stop with "no further progress". (Changed in v0.9, section 12.)
 4. Ratio below 1/4: reject, and set the radius to a quarter of **the length of the step**. (`trust` uses a quarter of the radius and can repeat the same step.) The Hessian is not asked for again. If the new radius is at most 4 x machine precision x max(1, length of the scaled point): stop with "no further progress".
 5. Otherwise accept. If the ratio is above 3/4 and the step is not an interior Newton step: double the radius, up to `rmax`.
 6. Hessian at the new point. Not finite: error.
@@ -143,11 +143,18 @@ Each step ends with all tests passing.
 
 Opus writes the code and Fable reviews it **(PI, 2027-01-01)**. The trustFast session directs the work. Codex is not used.
 
-## 12. Changes and results from the build (v0.8, 2027-01-01, claude, trustFast session)
+## 12. Changes and results from the build and the review (v0.9, 2027-01-01, claude, trustFast session)
 
-Not reviewed yet. Sections 1 to 11 are as in v0.7.
+**Review.** Fable reviewed the code, tests and documentation (commit 4428440): "ready after listed fixes", nothing critical. The fixes are worked in; nobody has reviewed them since.
 
-**Changes**
+**Changes after the review**
+- **Stop at rounding level** (section 5, step 3). The old rule stopped whenever both changes were below 1e-12 x max(1, absolute value) and the gradient did not fall. With a large constant in the value (1e10), or a small factor on the function (1e-12), that stopped far from the minimum. Compared on test problems, the new rule converged as often as or more often than the old one everywhere. The simpler repair, a limit of 10 x machine precision x absolute value alone, was worse where the value cancels to about zero (25% to 67% converged against 100%).
+- **Radius for a series of problems.** After "no further progress" the radius can be 1e-16, and a solve that starts from it ends at once. The advice is now `max(radius, first radius)`. The radius returned is still the true one.
+- **Between the two hard cases** rounding could give a step that is not a number. `trust_fast` now takes the limit. `trust_compat` keeps the behavior of `trust`.
+- **`rmax` may be missing** in `trust_compat` until it is needed, as in `trust`. Other differences for arguments of unusual types are in the help page.
+- **Tests added** for all of this, for the acceptance limit of 1/4, for the check of the residual, and for a real interrupt.
+
+**Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.
 - **Names on the objective's value.** If `objfun` returns a named value, `trust` carries the name into `rho`, `valpath` and `valtry`. `trust_compat` leaves it out.
 - **`trust_compat` keeps a bug of `trust`:** maximizing with `blather = TRUE`, an error at the first trial point ends in "invalid argument to unary operator".
@@ -157,19 +164,19 @@ Not reviewed yet. Sections 1 to 11 are as in v0.7.
 - **Limits in the tests of the step** have an allowance for the rounding error of B s (4 x machine precision x norm of B x length). At condition number 1e12 to 1e15 that error is as large as the limits.
 - **valgrind** is not installed here. In its place: address and undefined behavior sanitizers of gcc, all tests, nothing found. They do not show leaks; the package never calls `malloc`. valgrind is still to be run.
 
-**Speed** (`bench/speed.R`, one run on this workstation, one thread, load about 2 from other work). Microseconds per solve, median over 50 problems (95th percentile). The logistic regressions have a penalty.
+**Speed** (`bench/speed.R`, the code after the review, this workstation, one thread, load about 1 from other work; a run before the review gave the same within about 10%). Microseconds per solve, median over 50 problems (95th percentile). The logistic regressions have a penalty. Calls: mean per solve, `trust` and `trust_compat` / `fn` / `hess`.
 
-| Problem | Parameters | Package alone: `trust` | `trust_compat` | `trust_fast` | Times faster | Whole solve: `trust` | `trust_fast` | Times faster |
-|---|---|---|---|---|---|---|---|---|
-| Logistic, few rows | 5 | 230 (306) | 69 (76) | 25 (30) | 9.2 | 378 (481) | 97 (116) | 3.9 |
-| | 20 | 562 (656) | 279 (308) | 51 (60) | 10.7 | 792 (915) | 183 (234) | 4.2 |
-| | 40 | 1222 (1438) | 880 (1021) | 113 (132) | 11.1 | 1609 (1838) | 342 (377) | 4.5 |
-| | 100 | 5958 (6706) | 5316 (5830) | 550 (591) | 10.7 | 7165 (8042) | 1512 (1565) | 4.7 |
-| Logistic, 2,000 rows | 5 | 219 (328) | 69 (82) | 25 (28) | 8.4 | 1025 (1262) | 564 (682) | 1.6 |
-| | 20 | 393 (412) | 224 (231) | 40 (46) | 9.5 | 1770 (1845) | 979 (1174) | 1.7 |
-| | 40 | 910 (919) | 699 (709) | 77 (88) | 11.7 | 3176 (3244) | 1627 (1944) | 1.9 |
-| | 100 | 4510 (4626) | 4151 (4226) | 357 (368) | 12.6 | 10834 (12585) | 5522 (7426) | 2.0 |
-| Indefinite | 5 | 448 (628) | 95 (114) | 43 (54) | 10.8 | 566 (796) | 112 (135) | 5.3 |
-| | 40 | 2625 (3826) | 1539 (2259) | 920 (1292) | 2.8 | 2966 (4321) | 1135 (1565) | 2.6 |
+| Problem | Parameters | Package alone: `trust` | `trust_compat` | `trust_fast` | Times faster | Whole solve: `trust` | `trust_compat` | `trust_fast` | Times faster | Calls |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Logistic, few rows | 5 | 219 (289) | 68 (74) | 25 (28) | 9.0 | 363 (445) | 183 (202) | 94 (113) | 3.9 | 6.5 / 5.1 / 5.1 |
+| | 20 | 549 (580) | 275 (286) | 48 (55) | 10.8 | 767 (812) | 470 (492) | 171 (193) | 4.2 | 7.7 / 6.3 / 6.3 |
+| | 40 | 1196 (1393) | 869 (1004) | 111 (121) | 11.2 | 1522 (1753) | 1175 (1352) | 329 (359) | 4.6 | 8.4 / 7.0 / 7.0 |
+| | 100 | 5877 (6486) | 5276 (5799) | 540 (553) | 10.8 | 7048 (7836) | 6392 (7055) | 1490 (1520) | 4.8 | 9.2 / 7.9 / 7.9 |
+| Logistic, 2,000 rows | 5 | 217 (322) | 69 (81) | 25 (28) | 8.4 | 1014 (1267) | 838 (976) | 556 (673) | 1.6 | 6.7 / 5.3 / 5.3 |
+| | 20 | 395 (414) | 224 (231) | 41 (46) | 9.6 | 1761 (2618) | 1554 (2397) | 1055 (1569) | 1.7 | 6.9 / 5.4 / 5.4 |
+| | 40 | 904 (919) | 699 (710) | 77 (89) | 11.6 | 3176 (3272) | 2902 (2949) | 1615 (1950) | 2.0 | 7.0 / 5.4 / 5.4 |
+| | 100 | 4510 (4588) | 4162 (4220) | 359 (368) | 12.6 | 10775 (12731) | 10284 (12910) | 5528 (7304) | 1.9 | 7.0 / 5.8 / 5.8 |
+| Indefinite | 5 | 440 (627) | 95 (112) | 43 (52) | 10.6 | 555 (785) | 196 (238) | 110 (132) | 5.3 | 9.7 / 8.5 / 7.9 |
+| | 40 | 2634 (3792) | 1539 (2256) | 909 (1284) | 2.8 | 2935 (4266) | 1817 (2636) | 1121 (1561) | 2.6 | 16.9 / 15.6 / 12.9 |
 
 The goal of section 9 (5 times at 40 parameters, positive definite) is met. The stopping rules differ (gradient at most 1e-6 against change below 1.5e-8), and so do the numbers of steps.

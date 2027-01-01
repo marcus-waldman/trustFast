@@ -64,7 +64,8 @@ double tf_zero(double (*f)(double, void *), void *data, double a, double b,
                double fa, double fb, double t, int maxit, int *ok);
 
 /* step.c */
-int tf_eig_step(tf_eig *e, double r, double tol, double *s, double *lambda, int *type);
+int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *lambda,
+                int *type);
 void tf_work_alloc(tf_work *w, int p);
 void tf_work_reset(tf_work *w);
 int tf_cholesky(tf_work *w, const double *B);

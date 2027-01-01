@@ -29,13 +29,15 @@ trust_compat <- function(objfun, parinit, rinit, rmax, parscale, iterlim = 100,
     }
     if (!is.logical(minimize))
         stop("minimize not logical")
+    if (length(minimize) > 1L)
+        stop("minimize has length > 1")
 
     # The names of the arguments show in the messages of try().
     at_theta <- function(theta) try(objfun(theta, ...))
     at_trial <- function(theta.try) try(objfun(theta.try, ...))
 
     o <- .Call(C_trust_compat, at_theta, at_trial, parinit, shape,
-               number(rinit, "rinit"), number(rmax, "rmax"), parscale, 1:iterlim,
+               number(rinit, "rinit"), if (!missing(rmax)) number(rmax, "rmax"), parscale, 1:iterlim,
                number(fterm, "fterm"), number(mterm, "mterm"), minimize, blather)
 
     if (o$status == 1L) {

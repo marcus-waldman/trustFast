@@ -4,7 +4,10 @@
 
 enum { ST_CONVERGED = 1, ST_ITERLIM, ST_NOPROGRESS, ST_NOTFINITE };
 
-#define ROUNDING 1e-12          /* changes this small say nothing */
+/* Changes of the value up to ROUNDING * max(1, |value|) may be rounding error:
+   the gradient then decides as well. Up to EXACT * |value| they certainly are. */
+#define ROUNDING 1e-12
+#define EXACT (10.0 * DBL_EPSILON)
 
 typedef struct {
     int p, sign;                /* sign: 1 minimize, -1 maximize */
@@ -212,14 +215,16 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             const double change = trial->f - cur->f;
             const double small = ROUNDING * fmax(1.0, fabs(cur->f));
             newmax = tf_maxabs(p, trial->g);
-            if (fabs(change) <= small && fabs(info.pred) <= small) {
-                if (newmax < gmax) accept = 1;
-                else status = ST_NOPROGRESS;
-            } else {
-                const double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
-                accept = ratio >= 0.25;
-                if (ratio > 0.75 && !interior) r = fmin(2.0 * r, rmax);
+            const double size = fmax(fabs(change), fabs(info.pred));
+            const double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
+            int grow = ratio > 0.75;
+            accept = ratio >= 0.25;
+            if (!accept && size <= small) {
+                /* the value may be too coarse to show a decrease */
+                if (newmax < gmax) accept = grow = 1;
+                else if (size <= EXACT * fabs(cur->f)) status = ST_NOPROGRESS;
             }
+            if (grow && !interior) r = fmin(2.0 * r, rmax);
         }
         if (trace)
             Rprintf("%5d %16.9g %10.3g %10.3g %10.3g  %s%s\n", iter, pr.sign * trial->f,

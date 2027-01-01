@@ -36,15 +36,17 @@ spectrum <- function(v, seed) {
 holds <- function(B, g, r, o, strict = TRUE, info = NULL) {
   s <- o$step[, 1]; n <- sqrt(sum(s^2)); l <- o$lambda
   noise <- 4 * .Machine$double.eps * norm(B, "2") * n
-  expect_gte(l, 0)
-  expect_true(n <= r * 1.001, info = info)
-  expect_lte(o$pred, 0.999 * best(B, g, r) + noise * n, label = paste(info, "pred"))
+  ok <- c(finite = all(is.finite(s)), lambda = l >= 0, length = n <= r * 1.001,
+          decrease = o$pred <= 0.999 * best(B, g, r) + noise * n)
   if (strict) {
-    expect_lte(max(abs(B %*% s + l * s + g)), 1e-6 * max(abs(g)) + noise, label = paste(info, "residual"))
-    expect_true(abs(n - r) <= 1e-3 * r || l == 0, info = info)
     v <- eigen(B, symmetric = TRUE, only.values = TRUE)$values
-    expect_gte(min(v) + l, -1e-12 * max(abs(v)), label = paste(info, "curvature"))
+    ok <- c(ok, residual = max(abs(B %*% s + l * s + g)) <= 1e-6 * max(abs(g)) + noise,
+            on_radius = abs(n - r) <= 1e-3 * r || l == 0,
+            curvature = min(v) + l >= -1e-12 * max(abs(v)))
   }
+  # one expectation for all conditions: there are thousands of steps
+  failed <- names(ok)[is.na(ok) | !ok]
+  expect(length(failed) == 0, paste(c(info, "fails:", failed), collapse = " "))
 }
 best_length <- function(B, g) {
   e <- eigen(B, symmetric = TRUE)
@@ -53,20 +55,24 @@ best_length <- function(B, g) {
 fractions <- c(0.9, 0.5, 0.1, 1e-2, 1e-4, 1e-6, 1e-9)
 
 test_that("positive definite, condition numbers 1e2 to 1e15", {
-  fallback <- 0
+  fallback <- 0; residual <- 0
   for (p in c(2, 5, 39)) for (k in c(2, 5, 8, 10, 12, 13, 15)) for (seed in 1:3) {
     m <- spectrum(10^seq(0, -k, length.out = p), seed)
     newton <- best_length(m$B, m$g)
     for (r in newton * c(2, fractions)) {
       o <- step(m$B, m$g, r)
-      holds(m$B, m$g, r, o, strict = k <= 12 && !grepl("-|Newton$", o$type),
+      holds(m$B, m$g, r, o, strict = k <= 12,
             info = paste(p, k, seed, r / newton, o$type))
       if (k <= 8) expect_match(o$type, "Cholesky")
       if (!grepl("Cholesky", o$type)) fallback <- fallback + 1
+      # B is positive definite and few factorizations are enough here, so that
+      # only the check of the residual leads away from Cholesky
+      if (k == 13 && !grepl("Cholesky", o$type) && o$nfact < 15) residual <- residual + 1
       expect_lte(o$nfact, 20)
     }
   }
   expect_gt(fallback, 0)
+  expect_gt(residual, 0)
 })
 
 test_that("indefinite, negative definite, singular", {
@@ -135,6 +141,19 @@ test_that("several radii at one point give what each gives alone", {
       a <- step(m$B, m$g, r[i])
       expect_identical(o$step[, i], a$step[, 1])
       expect_identical(o$type[i], a$type)
+    }
+  }
+})
+
+test_that("a radius exactly between the two hard cases", {
+  # rounding gives 0 / 0 or the root of a negative number for some of these
+  for (seed in 1:200) {
+    set.seed(seed); a <- runif(1, -2, 0); b <- runif(1, 0.1, 2); t <- runif(1, 0.1, 3)
+    B <- matrix(c(a, b, b, a), 2); g <- c(t, t)
+    for (k in -2:2) {
+      r <- t * sqrt(2) / (2 * b) * (1 + k * .Machine$double.eps)
+      o <- step(B, g, r)
+      holds(B, g, r, o, info = paste(seed, k))
     }
   }
 })

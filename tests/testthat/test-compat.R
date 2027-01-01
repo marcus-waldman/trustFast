@@ -116,3 +116,21 @@ test_that("more steps than the path first has room for", {
   expect_gt(o$trust$iterations, 100)
   expect_equal(o$port, o$trust, tolerance = 1e-3)
 })
+
+test_that("rmax may be missing as long as it is not needed", {
+  f <- function(x) list(value = sum(x^2), gradient = 2 * x, hessian = diag(2, 2))
+  expect_equal(trust_compat(f, c(1, 1), 10), trust::trust(f, c(1, 1), 10))
+  for (optimizer in list(trust::trust, trust_compat))
+    expect_error(optimizer(rosenbrock, c(3, 1), 1), '"rmax" is missing')
+  for (optimizer in list(trust::trust, trust_compat))
+    expect_error(optimizer(f, c(1, 1), 1, 5, minimize = c(TRUE, FALSE)), "length")
+})
+
+test_that("between the two hard cases the port fails where trust fails", {
+  a <- -0.13481903448700905; b <- 0.49486430236138401; t <- 2.4190080771222711
+  B <- matrix(c(a, b, b, a), 2)
+  f <- function(x) list(value = sum(x * (B %*% x)) / 2 + t * sum(x) + sum(x^4),
+                        gradient = drop(B %*% x) + t + 4 * x^3, hessian = B + diag(12 * x^2))
+  one <- function(optimizer) outcome(optimizer(f, c(0, 0), 3.4564970779182729, 100))
+  expect_equal(one(trust_compat), one(trust::trust), tolerance = 1e-3)
+})
