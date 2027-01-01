@@ -5,3 +5,5 @@
 *.tar.gz
 .Rhistory
 .RData
+_problems/
+testthat-problems.rds

@@ -4,6 +4,7 @@ zero <- function(f, lower, upper, tol = .Machine$double.eps^0.25, maxit = 1000)
 test_that("same root as uniroot, 1,000 invented cases", {
   set.seed(11)
   tol <- .Machine$double.eps^0.25
+  d <- matrix(NA, 1000, 3)
   for (i in 1:1000) {
     p <- sample(2:8, 1)
     a <- rexp(p); b <- c(0, sort(rexp(p - 1, 0.1))); r <- exp(rnorm(1, 0, 2))
@@ -15,11 +16,12 @@ test_that("same root as uniroot, 1,000 invented cases", {
     low <- if (i %% 3 == 0) a[1] / r * 0.99 else 0
     u <- uniroot(f, c(low, up))$root
     z <- zero(f, low, up)
-    expect_equal(z[2], 1)
-    expect_lte(abs(z[1] - u), 2 * tol)
     exact <- uniroot(f, c(low, up), tol = 1e-14)$root
-    expect_lte(abs(z[1] - exact), tol)
+    d[i, ] <- c(abs(z[1] - u), abs(z[1] - exact), z[2])
   }
+  expect_lte(max(d[, 1]), 2 * tol)
+  expect_lte(max(d[, 2]), tol)
+  expect_true(all(d[, 3] == 1))
 })
 
 test_that("zero tolerance, root at an end, too few iterations", {

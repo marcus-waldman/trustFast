@@ -105,3 +105,192 @@ int tf_eig_step(tf_eig *e, double r, double tol, double *s, double *lambda, int 
     }
     return ok ? TF_OK : TF_NOROOT;
 }
+
+/* ---- the step of trust_fast: Cholesky, and the above where that fails ---- */
+
+/* Limits of the specification, section 5 */
+#define LENGTH_TOL 1e-3         /* boundary step: length, relative to r */
+#define RESIDUAL_TOL 1e-6       /* (B + lambda I)s + g, relative to g */
+#define MAX_FACTOR 20           /* factorizations for one boundary step */
+
+void tf_work_alloc(tf_work *w, int p)
+{
+    const size_t P = (size_t) p, PP = tf_square(p);
+
+    w->p = p;
+    w->L0 = (double *) R_alloc(PP, sizeof(double));
+    w->L = (double *) R_alloc(PP, sizeof(double));
+    w->sn = (double *) R_alloc(P, sizeof(double));
+    w->q = (double *) R_alloc(P, sizeof(double));
+    w->bs = (double *) R_alloc(P, sizeof(double));
+    tf_eig_alloc(&w->e, p);
+    tf_work_reset(w);
+}
+
+/* To be called whenever B or g changes */
+void tf_work_reset(tf_work *w)
+{
+    w->chol = w->eig = 0;
+    w->nn = -1.0;
+}
+
+/* L = Cholesky factor of B + lambda I; 1 if it exists */
+static int factor(int p, const double *B, double lambda, double *L)
+{
+    int info;
+
+    memcpy(L, B, tf_square(p) * sizeof(double));
+    for (size_t i = 0; i < (size_t) p; i++) L[i * ((size_t) p + 1)] += lambda;
+    F77_CALL(dpotrf)("L", &p, L, &p, &info FCONE);
+    if (info < 0) error("error code %d from LAPACK routine 'dpotrf'", info);
+    return info == 0;
+}
+
+/* s = -(L L')^-1 g; returns its length */
+static double solve(int p, const double *L, const double *g, double *s)
+{
+    const int one = 1;
+    int info;
+
+    for (int i = 0; i < p; i++) s[i] = -g[i];
+    F77_CALL(dpotrs)("L", &p, &one, L, &p, s, &p, &info FCONE);
+    if (info != 0) error("error code %d from LAPACK routine 'dpotrs'", info);
+    return F77_CALL(dnrm2)(&p, s, &one);
+}
+
+/* bs = B s, from the lower triangle */
+static void multiply(tf_work *w, const double *B, const double *s)
+{
+    const int one = 1;
+    const double d1 = 1.0, d0 = 0.0;
+
+    F77_CALL(dsymv)("L", &w->p, &d1, B, &w->p, s, &one, &d0, w->bs, &one FCONE);
+}
+
+/* Does s solve (B + lambda I)s = -g? Leaves B s in w->bs. */
+static int solves(tf_work *w, const double *B, const double *g, const double *s,
+                  double lambda)
+{
+    const double limit = RESIDUAL_TOL * tf_maxabs(w->p, g);
+
+    multiply(w, B, s);
+    for (int i = 0; i < w->p; i++)
+        if (!(fabs(w->bs[i] + lambda * s[i] + g[i]) <= limit)) return 0;
+    return 1;
+}
+
+/* Is B positive definite? Factorizes it at most once for each point. */
+int tf_cholesky(tf_work *w, const double *B)
+{
+    if (w->chol == 0) w->chol = factor(w->p, B, 0.0, w->L0) ? 1 : -1;
+    return w->chol == 1;
+}
+
+static void predict(tf_work *w, const double *g, const double *s, tf_stepinfo *info)
+{
+    double sum = 0.0;
+    for (int i = 0; i < w->p; i++) sum += s[i] * (g[i] + 0.5 * w->bs[i]);
+    info->pred = sum;
+}
+
+/* Newton's method on 1/length - 1/r (More and Sorensen), from lambda = 0,
+   where the length is above r. From there lambda rises towards the solution. */
+static int boundary(tf_work *w, const double *B, const double *g, double r,
+                    double *s, tf_stepinfo *info)
+{
+    const int p = w->p, one = 1;
+    const double *L = w->L0;
+    double lambda = 0.0, n = w->nn;
+
+    memcpy(s, w->sn, (size_t) p * sizeof(double));
+    while (fabs(n - r) > LENGTH_TOL * r) {
+        if (info->nfact >= MAX_FACTOR) return 0;
+        memcpy(w->q, s, (size_t) p * sizeof(double));
+        F77_CALL(dtrsv)("L", "N", "N", &p, L, &p, w->q, &one FCONE FCONE FCONE);
+        const double u = n / F77_CALL(dnrm2)(&p, w->q, &one);
+        lambda += u * u * ((n - r) / r);
+        if (!R_FINITE(lambda) || lambda < 0.0) return 0;
+        info->nfact++;
+        if (!factor(p, B, lambda, w->L)) return 0;
+        L = w->L;
+        n = solve(p, L, g, s);
+        if (!R_FINITE(n)) return 0;
+    }
+    info->lambda = lambda;
+    info->norm = n;
+    info->type = TF_BOUNDARY_CHOL;
+    return solves(w, B, g, s, lambda);
+}
+
+/* Minimizes g's + s'Bs/2 for length of s <= r. B is read in the lower triangle
+   only; B and g must be finite, r > 0. Returns TF_NAN if there is no usable
+   step. info->nfact counts the Cholesky factorizations used, with the one of B. */
+int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
+            tf_stepinfo *info)
+{
+    const int p = w->p;
+
+    info->nfact = 1;
+    if (tf_cholesky(w, B)) {
+        if (w->nn < 0.0) {
+            w->nn = solve(p, w->L0, g, w->sn);
+            if (!R_FINITE(w->nn)) w->nn = R_PosInf;
+        }
+        if (w->nn <= r) {
+            if (solves(w, B, g, w->sn, 0.0)) {
+                memcpy(s, w->sn, (size_t) p * sizeof(double));
+                info->lambda = 0.0;
+                info->norm = w->nn;
+                info->type = TF_NEWTON_CHOL;
+                predict(w, g, s, info);
+                return TF_OK;
+            }
+        } else if (R_FINITE(w->nn) && boundary(w, B, g, r, s, info)) {
+            predict(w, g, s, info);
+            return TF_OK;
+        }
+    }
+
+    if (!w->eig) {
+        tf_eig_decompose(&w->e, B, g);
+        w->eig = 1;
+    }
+    /* The root search goes on to rounding level here. The tolerance that trust
+       uses is absolute and can be larger than lambda itself. */
+    if (tf_eig_step(&w->e, r, DBL_MIN, s, &info->lambda, &info->type) == TF_NAN)
+        return TF_NAN;
+    if (info->lambda < 0.0) info->lambda = 0.0;
+    info->norm = tf_norm(p, s);
+    multiply(w, B, s);
+    predict(w, g, s, info);
+    return R_FINITE(info->norm) && R_FINITE(info->pred) ? TF_OK : TF_NAN;
+}
+
+/* For the tests: the steps for one or more radii in turn at the same point.
+   A matrix of steps, lambda, type, number of factorizations, predicted change. */
+SEXP C_step(SEXP B, SEXP g, SEXP radius)
+{
+    if (TYPEOF(B) != REALSXP || TYPEOF(g) != REALSXP || TYPEOF(radius) != REALSXP ||
+        LENGTH(g) < 1 || !isMatrix(B) || nrows(B) != LENGTH(g) || ncols(B) != LENGTH(g))
+        error("wrong arguments");
+    const int p = LENGTH(g), k = LENGTH(radius);
+    const char *names[] = { "step", "lambda", "type", "nfact", "pred", "" };
+    SEXP ans = PROTECT(mkNamed(VECSXP, names));
+    tf_work w;
+    tf_stepinfo info = { 0 };
+
+    SET_VECTOR_ELT(ans, 0, allocMatrix(REALSXP, p, k));
+    for (int i = 1; i < 5; i++) SET_VECTOR_ELT(ans, i, allocVector(REALSXP, k));
+    tf_work_alloc(&w, p);
+    for (int i = 0; i < k; i++) {
+        if (tf_step(&w, REAL(B), REAL(g), REAL(radius)[i],
+                    REAL(VECTOR_ELT(ans, 0)) + (size_t) i * (size_t) p, &info) != TF_OK)
+            error("no usable step");
+        REAL(VECTOR_ELT(ans, 1))[i] = info.lambda;
+        REAL(VECTOR_ELT(ans, 2))[i] = info.type;
+        REAL(VECTOR_ELT(ans, 3))[i] = info.nfact;
+        REAL(VECTOR_ELT(ans, 4))[i] = info.pred;
+    }
+    UNPROTECT(1);
+    return ans;
+}

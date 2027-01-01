@@ -4,6 +4,7 @@
 static const R_CallMethodDef entries[] = {
     {"C_trust_compat", (DL_FUNC) &C_trust_compat, 12},
     {"C_zero", (DL_FUNC) &C_zero, 5},
+    {"C_step", (DL_FUNC) &C_step, 3},
     {NULL, NULL, 0}
 };
 

@@ -76,5 +76,6 @@ SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP r
                     SEXP parscale, SEXP iters, SEXP fterm, SEXP mterm,
                     SEXP minimize, SEXP blather);
 SEXP C_zero(SEXP f, SEXP lower, SEXP upper, SEXP tol, SEXP maxit);
+SEXP C_step(SEXP B, SEXP g, SEXP radius);
 
 #endif
