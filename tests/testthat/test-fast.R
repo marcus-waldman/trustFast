@@ -297,23 +297,25 @@ test_that("a large constant or a small factor does not stop the search early", {
   for (start in list(c(3, 1), c(-1.2, 1))) {
     for (c in c(1e8, 1e10, -1e10)) {
       o <- fast(list(change(rosenbrock, c = c), start, 1, 5))
-      expect_equal(o$status, "converged", info = c)
+      expect_equal(o$status, "converged", info = paste(c))
       expect_equal(o$par, c(1, 1), tolerance = 1e-5)
     }
     for (k in c(1e-10, 1e-12, 1e-100, 1e100)) {
       o <- fast(list(change(rosenbrock, k), start, 1, 5), gterm = 1e-6 * k)
-      expect_equal(o$status, "converged", info = k)
+      expect_equal(o$status, "converged", info = paste(k))
       expect_equal(o$par, c(1, 1), tolerance = 1e-5)
     }
   }
 })
 
 test_that("a value that cancels to about zero, with a strict limit", {
-  for (seed in 1:12) {
-    f <- logistic(5, seed, 5000)
+  # few rows, so that the rounding error of the sum stays below 1e-12 also where
+  # R has no extended precision (valgrind, arm64)
+  for (seed in 1:20) {
+    f <- logistic(5, seed, 200)
     v <- fast(list(f, rep(0, 5), 1, 100), gterm = 1e-4)$value
     o <- fast(list(change(f, c = -v), rep(0, 5), 1, 100), gterm = 1e-9)
-    expect_equal(o$status, "converged", info = seed)
+    expect_equal(o$status, "converged", info = paste(seed))
   }
 })
 

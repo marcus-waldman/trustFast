@@ -14,7 +14,13 @@ nothing but R when running.
 
 ## Install
 
-From a clone of this folder (a C compiler is needed):
+A C compiler is needed. From R, with the package `remotes`:
+
+```r
+remotes::install_github("marcus-waldman/trustFast")
+```
+
+or from a clone of this folder:
 
 ```bash
 R CMD INSTALL .

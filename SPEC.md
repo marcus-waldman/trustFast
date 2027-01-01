@@ -162,7 +162,8 @@ Opus writes the code and Fable reviews it **(PI, 2027-01-01)**. The trustFast se
 - **Hessian not finite at the start** is an error, as at any other point. "Not finite at the start" is for value and gradient.
 - **Last step** in the value of `trust_fast` is the last accepted one.
 - **Limits in the tests of the step** have an allowance for the rounding error of B s (4 x machine precision x norm of B x length). At condition number 1e12 to 1e15 that error is as large as the limits.
-- **valgrind** is not installed here. In its place: address and undefined behavior sanitizers of gcc, all tests, nothing found. They do not show leaks; the package never calls `malloc`. valgrind is still to be run.
+- **valgrind** 3.26, all tests that run the package: no invalid access, no use of uninitialized memory, nothing definitely lost. The one note (368 bytes "possibly lost") comes from the timer thread of the package cli, which testthat loads, and appears without this package too. The address and undefined behavior sanitizers of gcc found nothing either.
+- **Without extended precision** (valgrind, arm64) sums in R carry more rounding error. If the value cancels to about zero in a sum of thousands of terms, that error can exceed the 1e-12 of section 5, and `trust_fast` may then end with "no further progress" at a gradient of 1e-8 to 1e-7. Otherwise the tests pass under valgrind as they do without it.
 
 **Speed** (`bench/speed.R`, the code after the review, this workstation, one thread, load about 1 from other work; a run before the review gave the same within about 10%). Microseconds per solve, median over 50 problems (95th percentile). The logistic regressions have a penalty. Calls: mean per solve, `trust` and `trust_compat` / `fn` / `hess`.
 
