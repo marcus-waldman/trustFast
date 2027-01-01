@@ -43,7 +43,7 @@ For a series of similar problems, pass the parameters of the previous result as 
 - **No `...`.** Data reach `fn` and `hess` through closures.
 - **No repeated work in the user's function.** If `hess` has an argument named `out`, it is called as `hess(par, out = )` with the whole list that `fn` returned at that point, which may hold extra elements (for example weights). Otherwise it is called as `hess(par)`. The package keeps the lists of the current and the trial point apart, so `hess` always gets the one of its own point.
 - **Only the lower triangle of the Hessian is read,** everywhere. The help page says so.
-- **Returned:** parameters, value, gradient, Hessian, status, iterations, radius, number of calls of `fn` and of `hess`, length of the last step and whether it was on the boundary. A long last step on the boundary is the usual sign that no minimum exists.
+- **Returned:** parameters, value, gradient, Hessian, status, iterations, radius, number of calls of `fn` and of `hess`, length of the last step and whether it was on the boundary. A long last step, on the boundary or not, is the usual sign that no minimum exists (corrected, section 12).
 - **Status:**
   - *converged*: the gradient is within `gterm` **and** the Hessian there is positive definite (Cholesky succeeds) or, failing that, its smallest eigenvalue is at least -p x machine precision x the largest in size. At a saddle point or a maximum the search therefore goes on, as in `trust`;
   - *iteration limit*;
@@ -58,7 +58,7 @@ For a series of similar problems, pass the parameters of the previous result as 
 **Each iteration:**
 1. Converged (section 4)? Stop. Otherwise solve the trust region problem for B:
    - **Newton step.** Cholesky factorization of B. If it exists and the step is inside the radius, take it.
-   - **Boundary step.** If it exists and the step is too long: Newton's method on the length of the step, starting from lambda = 0, with one Cholesky factorization of B + lambda I each time (More and Sorensen; to be verified before the method is cited). It ends when the length is within 0.001 of the radius, relative.
+   - **Boundary step.** If it exists and the step is too long: Newton's method on the length of the step, starting from lambda = 0, with one Cholesky factorization of B + lambda I each time (Moré and Sorensen 1983, doi:10.1137/0904038, checked against Crossref). It ends when the length is within 0.001 of the radius, relative.
    - **Fallback:** the eigendecomposition and the method of `trust`, with the "hard case", using the same code as `trust_compat`. It is used if the factorization fails; if the largest element of (B + lambda I)s + g exceeds 1e-6 times the largest element of g; or if 20 factorizations do not reach the radius. The decomposition is kept, so that a rejected step at the same point reuses it.
 2. Value and gradient at the trial point. Worse than any number (+Inf when minimizing) or not a number, or a gradient that is not finite: reject. Infinitely good (-Inf when minimizing): error, the function has no minimum.
 3. Ratio of the actual to the predicted decrease. When it is below 1/4 although both are at most 1e-12 x max(1, absolute value) in size, rounding may be the reason: accept if the largest gradient element falls, and double the radius after a step on the boundary. If it does not fall and both are at most 10 x machine precision x absolute value, stop with "no further progress". (Changed in v0.9, section 12.)
@@ -155,6 +155,8 @@ Opus writes the code and Fable reviews it **(PI, 2027-01-01)**. The trustFast se
 - **Tests added** for all of this, for the acceptance limit of 1/4, for the check of the residual, and for a real interrupt.
 
 **Added after the review:** `trust_fast` returns `n_fallback`, the number of steps found by the eigenvalue method, and `chol_ok`, whether the Hessian at the end has a Cholesky factorization. Not reviewed.
+
+**Documentation, 2027-01-01:** a guide (`vignettes/trustFast.Rnw`) with a complete objective in C (`inst/examples/logit.c`, compiled and compared in the tests), and PDFs in `docs/`. Writing it showed an error in the earlier text: where no minimum exists, the last step is long but need not be on the boundary. In a logistic regression with perfect separation it was a Newton step of length 19.5.
 
 **Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.

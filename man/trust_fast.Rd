@@ -50,8 +50,10 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
 
   \strong{The method does not show that a minimum exists.} Where none exists,
   the gradient can still fall below \code{gterm} while the parameters grow, and
-  the status is then \code{"converged"}. A long last step on the boundary of the
-  trust region is the usual sign (\code{step_length}, \code{step_boundary}).
+  the status is then \code{"converged"}. A long last step (\code{step_length}) is the
+  usual sign. It need not be on the boundary of the trust region: in a logistic
+  regression with perfectly separated outcomes it can be a full Newton step.
+  A long last step can also mean that the minimum is not unique.
 
   A Hessian that is not finite, and any return of the wrong type or length, is
   an error.
@@ -88,7 +90,13 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
     whether it was on the boundary of the trust region; 0 and \code{FALSE} if
     no step was accepted.}
 }
-\seealso{\code{\link{trust_compat}} for the interface of package \pkg{trust}.}
+\references{
+  Moré, J. J. and Sorensen, D. C. (1983). Computing a trust region step.
+  \emph{SIAM Journal on Scientific and Statistical Computing} \bold{4}(3), 553--572.
+  \doi{10.1137/0904038}
+}
+\seealso{\code{\link{trust_compat}} for the interface of package \pkg{trust}. The
+  guide \code{vignette("trustFast")} has more examples, one with an objective in C.}
 \examples{
 # Logistic regression with a small penalty. fn hands the fitted
 # probabilities to hess.

@@ -1,0 +1,499 @@
+\documentclass[11pt]{article}
+%\VignetteIndexEntry{Using trustFast}
+%\VignetteDepends{trustFast}
+%\VignetteKeywords{optimization, trust region, Cholesky}
+\usepackage[a4paper,margin=2.7cm]{geometry}
+\usepackage{amsmath,booktabs,lmodern}
+\usepackage[colorlinks,allcolors=blue]{hyperref}
+\newcommand{\pkg}[1]{\textbf{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt plus 2pt}
+
+\title{Using trustFast}
+\author{Marcus Waldman}
+\date{Package version \Sexpr{packageVersion("trustFast")}}
+
+\begin{document}
+\SweaveOpts{concordance=FALSE}
+\DefineVerbatimEnvironment{Sinput}{Verbatim}{fontsize=\small,xleftmargin=1em}
+\DefineVerbatimEnvironment{Soutput}{Verbatim}{fontsize=\small,xleftmargin=1em}
+<<setup, echo=FALSE>>=
+options(width = 76, digits = 5, prompt = "> ", continue = "+ ")
+library(trustFast)
+@
+\fvset{listparameters={\setlength{\topsep}{2pt}\setlength{\partopsep}{0pt}}}
+\maketitle
+
+\pkg{trustFast} finds a local minimum or maximum of a smooth function when you
+can supply its gradient and Hessian. It has two functions:
+
+\begin{description}
+\item[\code{trust\_fast()}] for new code. It asks for the Hessian only at the start
+  and at accepted points.
+\item[\code{trust\_compat()}] for existing code that calls \code{trust()} from the
+  package \pkg{trust} by Charles J.\ Geyer~\cite{trust}. It takes the same arguments
+  and returns the same value.
+\end{description}
+
+This guide shows how to use them. The help pages, \code{?trust\_fast} and
+\code{?trust\_compat}, describe every argument and every element of the result.
+
+\setcounter{tocdepth}{1}
+\tableofcontents
+
+\section{A first example}
+
+We fit a logistic regression with a small penalty. The function to minimize is
+\[
+f(b) = \sum_{i=1}^{n} \left\{ \log\left(1 + e^{x_i'b}\right) - y_i x_i'b \right\}
+       + \tfrac12 b'b .
+\]
+With $p_i = 1/(1 + e^{-x_i'b})$, its gradient is $X'(p - y) + b$ and its Hessian is
+$X'WX + I$, where $W$ is diagonal with elements $p_i(1 - p_i)$.
+
+<<data>>=
+set.seed(1)
+X <- cbind(1, matrix(rnorm(400), 100))
+y <- rbinom(100, 1, plogis(X[, 2]))
+@
+
+\code{trust\_fast()} takes two functions. The first returns the value and the
+gradient. The second returns the Hessian. Here they are written for any $X$, $y$ and
+penalty, because later sections use them again:
+
+<<objective>>=
+logistic <- function(X, y, penalty) {
+  p <- ncol(X)
+  fn <- function(b) {
+    eta <- drop(X %*% b)
+    pr <- plogis(eta)
+    list(value = sum(log1p(exp(eta)) - y * eta) + penalty * sum(b^2) / 2,
+         gradient = drop(crossprod(X, pr - y)) + penalty * b,
+         pr = pr)
+  }
+  hess <- function(b, out)
+    crossprod(X * sqrt(out$pr * (1 - out$pr))) + diag(penalty, p)
+  list(fn = fn, hess = hess)
+}
+m <- logistic(X, y, penalty = 1)
+o <- trust_fast(m$fn, m$hess, par = rep(0, 5), rinit = 1, rmax = 100)
+o$status
+o$par
+@
+
+Check \code{status} after every call. Only \code{"converged"} means that the search
+ended at a point that passes the tests of Section~\ref{sec:result}.
+
+\section{Writing the two functions}
+
+\subsection{What they return}
+
+\code{fn(par)} returns a list with \code{value}, one number, and \code{gradient}, one
+number for each parameter. \code{hess} returns a square matrix. Only its lower triangle
+is read, so you need not fill in the rest.
+
+There is no \code{...} argument. Data reach the two functions through the environment
+in which they were created, as \code{X} and \code{y} do above.
+
+\subsection{Do not compute anything twice}
+
+The list from \code{fn} may hold more than the two required elements. If \code{hess}
+has an argument named \code{out}, it receives the whole list that \code{fn} returned at
+the same point. In the example, \code{hess} takes the probabilities \code{pr} from
+there. Without an argument \code{out}, \code{hess} is called with the parameters only.
+
+\subsection{Points where the function is not defined}
+
+Return \code{list(value = Inf)} there, or \code{-Inf} when maximizing. The step is then
+rejected, and the next one is shorter. A value or gradient that is \code{NA} or
+\code{NaN} has the same effect. The start itself must be a point where everything is
+finite.
+
+As an example, we fit a gamma distribution by maximum likelihood. Both parameters
+must be positive:
+
+<<gamma>>=
+set.seed(2)
+z <- rgamma(50, shape = 3, rate = 2)
+gfn <- function(a) {
+  if (any(a <= 0)) return(list(value = Inf))
+  list(value = -sum(dgamma(z, a[1], a[2], log = TRUE)),
+       gradient = c(50 * digamma(a[1]) - 50 * log(a[2]) - sum(log(z)),
+                    sum(z) - 50 * a[1] / a[2]))
+}
+ghess <- function(a)
+  50 * matrix(c(trigamma(a[1]), -1 / a[2], -1 / a[2], a[1] / a[2]^2), 2)
+g <- trust_fast(gfn, ghess, c(shape = 0.1, rate = 5), rinit = 1, rmax = 100,
+                trace = TRUE)
+g$par
+@
+
+With \code{trace = TRUE} each iteration prints one line. A trial point outside the
+domain shows the value \code{inf} and the word \code{rejected}. Names of the start are
+kept.
+
+\subsection{Check the derivatives}
+\label{sec:check}
+
+A wrong gradient or Hessian is a common reason for a search that fails or is slow. Compare both with differences at a point that is \emph{not} the solution:
+
+<<check>>=
+check <- function(fn, hess, par, h = 1e-5) {
+  p <- length(par)
+  d <- lapply(seq_len(p), function(j) {
+    e <- replace(numeric(p), j, h)
+    up <- fn(par + e); down <- fn(par - e)
+    list(g = (up$value - down$value) / (2 * h),
+         H = (up$gradient - down$gradient) / (2 * h))
+  })
+  o <- fn(par)
+  H <- if ("out" %in% names(formals(hess))) hess(par, o) else hess(par)
+  low <- lower.tri(H, diag = TRUE)
+  c(gradient = max(abs(sapply(d, `[[`, "g") - o$gradient)),
+    hessian = max(abs(sapply(d, `[[`, "H") - H)[low]))
+}
+check(m$fn, m$hess, c(0.3, -0.2, 0.5, 0.1, -0.4)) < 1e-4
+@
+
+The limit depends on the size of the function. Differences that are large compared
+with the gradient or the Hessian point to an error.
+
+\section{Choosing the settings}
+
+\begin{description}
+\item[\code{rinit}] is the largest length of the first step. Choose a distance over
+  which you would trust a quadratic approximation. The choice is not critical. Too
+  small a value costs a few iterations, because the radius at most doubles each time.
+  Too large a value costs a few calls of \code{fn}.
+\item[\code{rmax}] is the largest radius allowed. Make it large, such as 100 times
+  \code{rinit}, unless long steps lead to points where \code{fn} fails.
+\item[\code{gterm}] is the largest absolute element that the gradient may have at the
+  solution. \textbf{It depends on the scale of your function.} If you divide the
+  function by the number of observations, the gradient gets smaller by the same factor,
+  and the default of $10^{-6}$ becomes less strict.
+\item[\code{parscale}] helps when the parameters are of very different sizes. The solver
+  works with \code{par * parscale}, so a good choice is one divided by the typical
+  size of each parameter. The radius and \code{gterm} then refer to the scaled
+  parameters.
+\item[\code{minimize = FALSE}] maximizes. Supply the function, gradient and Hessian with
+  their own signs.
+\end{description}
+
+\section{Reading the result}
+\label{sec:result}
+
+<<result>>=
+str(o)
+@
+
+\subsection{Status}
+
+\begin{center}
+\begin{tabular}{@{}lp{9.6cm}@{}}
+\toprule
+\code{status} & Meaning \\
+\midrule
+\code{"converged"} & The gradient is within \code{gterm}, and the Hessian has no
+  negative eigenvalue beyond rounding error \\
+\code{"iteration limit"} & \code{iterlim} iterations were not enough. Look at the trace
+  before you raise the limit \\
+\code{"no further progress"} & The function changes by no more than rounding error, or
+  the radius has shrunk to that level. Look at the gradient. If it is small, \code{gterm}
+  was stricter than \code{fn} is accurate. If not, check the derivatives
+  (Section~\ref{sec:check}) \\
+\code{"not finite at the start"} & The value or the gradient at \code{par} is not finite \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+If we ask for a gradient smaller than rounding allows, the search stops by itself and
+says so:
+
+<<noprogress>>=
+u <- trust_fast(m$fn, m$hess, rep(0, 5), rinit = 1, rmax = 100, gterm = 1e-18)
+u$status
+max(abs(u$gradient)) < 1e-12
+@
+
+A saddle point does not count as converged. The search below starts where the second
+element of the gradient is zero, on the ridge between two minima, and leaves it:
+
+<<saddle>>=
+sfn <- function(x) list(value = x[1]^2 - x[2]^2 + x[2]^4 / 2,
+                        gradient = c(2 * x[1], -2 * x[2] + 2 * x[2]^3))
+shess <- function(x) diag(c(2, -2 + 6 * x[2]^2))
+s <- trust_fast(sfn, shess, c(1, 0), rinit = 1, rmax = 10)
+s$status
+round(s$par, 6)
+s$n_fallback
+@
+
+\subsection{``Converged'' does not prove that a minimum exists}
+\label{sec:exists}
+
+Some functions keep falling as the parameters grow, and their gradient goes to zero on
+the way. No method that looks only at the gradient and the Hessian can tell this from a
+minimum. The usual case in statistics is a logistic regression in which a covariate
+separates the two outcomes perfectly:
+
+<<separation>>=
+x <- seq(-2, 2, length.out = 40) + 0.05
+ms <- logistic(cbind(1, x), as.numeric(x > 0), penalty = 0)
+sep <- trust_fast(ms$fn, ms$hess, c(0, 0), rinit = 1, rmax = 100)
+sep$status
+sep$par
+sep$step_length
+sep$step_boundary
+@
+
+The sign to look for is \code{step\_length}, the length of the last accepted step. At an
+ordinary minimum the last step is tiny. Here it is long, although the gradient is
+already below the limit. \textbf{The step need not be on the boundary of the trust
+region}, so do not rely on \code{step\_boundary} alone. In the first example:
+
+<<steplength>>=
+o$step_length
+@
+
+\subsection{A minimum that is not unique}
+\label{sec:flat}
+
+If a column of $X$ appears twice and there is no penalty, only the sum of its two
+coefficients is determined:
+
+<<duplicate>>=
+md <- logistic(cbind(X, X[, 2]), y, penalty = 0)
+d <- trust_fast(md$fn, md$hess, rep(0, 6), rinit = 1, rmax = 100)
+d$status
+fit <- glm(y ~ X - 1, family = binomial)
+all.equal(d$par[2] + d$par[6], unname(coef(fit)[2]), tolerance = 1e-6)
+ev <- eigen(d$hessian, symmetric = TRUE, only.values = TRUE)$values
+min(ev) / max(ev) < 1e-12
+@
+
+The search ends at one of the many minima. Two elements of the result refer to this
+situation:
+
+\begin{description}
+\item[\code{n\_fallback}] counts the steps for which the Cholesky factorization could not
+  be used, so that the slower eigenvalue method took over. These steps are as good as
+  the others. A count above zero tells you that the Hessian was indefinite or nearly
+  singular somewhere along the path, as at the saddle point above.
+\item[\code{chol\_ok}] tells whether the Hessian at the end has a Cholesky factorization.
+  \textbf{\code{TRUE} does not show that the minimum is unique.} For a Hessian that is
+  singular up to rounding error, the factorization succeeds or fails by chance. If you
+  need standard errors or the inverse of the Hessian, look at the smallest and the
+  largest eigenvalue, as above.
+\end{description}
+
+\section{A series of similar problems}
+
+When you solve many problems that differ little, start each from the last solution and
+its radius. Examples are a path of penalties and bootstrap samples.
+
+<<series>>=
+penalties <- 10^seq(1, -2, length.out = 20)
+solve_path <- function(warm) {
+  r0 <- 1
+  par <- rep(0, 5); r <- r0; calls <- 0
+  for (pen in penalties) {
+    m <- logistic(X, y, pen)
+    last <- trust_fast(m$fn, m$hess, par, rinit = r, rmax = 100)
+    stopifnot(last$status == "converged")
+    calls <- calls + last$n_fn
+    if (warm) { par <- last$par; r <- max(last$radius, r0) }
+  }
+  calls
+}
+c(cold = solve_path(FALSE), warm = solve_path(TRUE))
+@
+
+The numbers are calls of \code{fn} for the whole path. \textbf{Use \code{max(last\$radius, r0)},
+not the last radius alone.} After \code{"no further progress"} the radius can be as small
+as rounding error, and a search that starts from it ends at once.
+
+\section{An objective written in C}
+
+For the fastest solve, write the objective in C as well and call it with \code{.Call}
+inside \code{fn} and \code{hess}. The package contains a complete example, the
+logistic regression from above with penalty~1:
+
+<<cfile, echo=FALSE>>=
+writeLines(readLines(system.file("examples", "logit.c", package = "trustFast")))
+@
+
+Compile it once, in a shell:
+
+\begin{Verbatim}[fontsize=\small,xleftmargin=1em]
+PKG_LIBS='$(BLAS_LIBS) $(FLIBS)' R CMD SHLIB logit.c
+\end{Verbatim}
+
+and use it from R:
+
+<<cuse, eval=FALSE>>=
+file.copy(system.file("examples", "logit.c", package = "trustFast"), ".")
+# compile, then:
+dyn.load(paste0("logit", .Platform$dynlib.ext))
+storage.mode(X) <- storage.mode(y) <- "double"
+fn <- function(b) .Call("logit_fn", b, X, y)
+hess <- function(b, out) .Call("logit_hess", X, out$rw)
+trust_fast(fn, hess, rep(0, 5), rinit = 1, rmax = 100)
+@
+
+With 40 parameters, a whole solve was 1.4 times as fast as with the R functions of the
+first section at 200 rows, 1.6 times at 2,000 rows and 2.0 times at 20,000 rows (one
+thread, one workstation). The gain is modest because most of the work in the R functions
+is done by compiled code already.
+
+\textbf{C is not faster by itself.} An earlier version of this example took a square
+root for every element of $X$ and copied the whole matrix. At 20,000 rows
+it needed about twice as long as the R functions. Three things matter:
+\begin{itemize}
+\item Leave matrix products to the BLAS (\code{dgemv}, \code{dsyrk}).
+\item Work through long data in blocks of rows that fit in the cache.
+\item Hand what \code{fn} has computed to \code{hess}, here the square roots \code{rw}.
+\end{itemize}
+Check the C functions against a version in R, and check their derivatives as in
+Section~\ref{sec:check}.
+
+\section{Moving from the package trust}
+
+Without any other change, replace \code{trust(} by \code{trust\_compat(}:
+
+<<compat>>=
+f <- function(x)
+  list(value = 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2,
+       gradient = c(-400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]),
+                    200 * (x[2] - x[1]^2)),
+       hessian = matrix(c(1200 * x[1]^2 - 400 * x[2] + 2, -400 * x[1],
+                          -400 * x[1], 200), 2))
+k <- trust_compat(f, parinit = c(3, 1), rinit = 1, rmax = 5)
+k$converged
+k$argument
+@
+
+An objective written for \code{trust()} also works in \code{trust\_fast()} without being
+split. Hessians at rejected points are then computed and not used:
+
+<<unsplit>>=
+k <- trust_fast(f, function(x, out) out$hessian, c(3, 1), rinit = 1, rmax = 5)
+k$status
+k$par
+@
+
+The two functions stop by different rules. \code{trust()} and \code{trust\_compat()} stop
+when the change of the value, or the predicted change, is small (\code{fterm},
+\code{mterm}). \code{trust\_fast()} stops when the gradient is small (\code{gterm}). The
+README file has a table of the main differences.
+
+\section{How the method works}
+
+\subsection{One iteration}
+
+At the current point the function is approximated by
+\[
+m(s) = f + g's + \tfrac12 s'Bs ,
+\]
+with gradient $g$ and Hessian $B$. The step $s$ minimizes $m(s)$ subject to
+$\norm{s} \le r$, where $r$ is the radius of the trust region. The step is then judged by
+\[
+\rho = \frac{f(x + s) - f(x)}{m(s) - f(x)},
+\]
+the actual change divided by the predicted one.
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Ratio & Step & Radius for the next iteration \\
+\midrule
+$\rho < 1/4$, or not finite & rejected & a quarter of $\norm{s}$ \\
+$1/4 \le \rho \le 3/4$ & accepted & unchanged \\
+$\rho > 3/4$, step on the boundary & accepted & doubled, at most \code{rmax} \\
+$\rho > 3/4$, step inside & accepted & unchanged \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A rejected step needs no new Hessian, so \code{hess} is called once at the start and once
+for each accepted step.
+
+When both changes are so small that rounding could hide a decrease, at most
+$10^{-12}\max(1, |f|)$, a low ratio alone does not reject the step. It is accepted if the
+largest element of the gradient falls.
+
+\subsection{Finding the step}
+
+A step $s$ is a solution if and only if $\norm{s} \le r$ and there is a $\lambda \ge 0$ with
+\[
+(B + \lambda I)s = -g, \qquad \lambda(r - \norm{s}) = 0, \qquad
+B + \lambda I \text{ positive semidefinite}
+\]
+\cite{more}. \code{trust\_fast()} looks for it in this order:
+
+\begin{enumerate}
+\item \textbf{Newton step.} Factorize $B = LL'$ and solve $Bs = -g$. If $\norm{s} \le r$,
+  this is the step.
+\item \textbf{Boundary step.} Otherwise find $\lambda$ with $\norm{s(\lambda)} = r$ by
+  Newton's method on $1/\norm{s(\lambda)} - 1/r$, starting from $\lambda = 0$. With
+  $LL' = B + \lambda I$ and $Lq = s$, each iteration adds
+  \[
+  \left(\frac{\norm{s}}{\norm{q}}\right)^{2} \frac{\norm{s} - r}{r}
+  \]
+  to $\lambda$ and needs one factorization. It ends when the length is within 0.1\% of
+  the radius.
+\item \textbf{Fallback.} If $B$ has no Cholesky factorization, if the solution is not
+  accurate enough, or if 20 factorizations do not suffice, the step comes from the
+  eigendecomposition of $B$, as in \pkg{trust}. This method also covers the ``hard
+  case'', which can occur when $g$ has no component along the lowest eigenvectors of $B$. The
+  decomposition is kept for further steps at the same point.
+\end{enumerate}
+
+The first two are what makes \code{trust\_fast()} faster. A Cholesky factorization takes
+a small fraction of the time of an eigendecomposition. \code{trust\_compat()} always uses
+the eigendecomposition, as \code{trust()} does, with a root search by Brent's
+method~\cite{brent}.
+
+\section{Speed}
+
+The table compares both functions with \code{trust()} on 50 invented problems with 40
+parameters for each row. Times are medians in microseconds per solve, with one thread, on
+one workstation. ``Package alone'' leaves out the time spent in the objective. The last
+column of each block tells how many times faster \code{trust\_fast()} is than
+\code{trust()}.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+ & \multicolumn{4}{c}{Package alone} & \multicolumn{4}{c}{Whole solve} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Problem & trust & compat & fast & times & trust & compat & fast & times \\
+\midrule
+Logistic, 100 rows   & 1196 &  869 & 111 & 11.2 & 1522 & 1175 &  329 & 4.6 \\
+Logistic, 2,000 rows &  904 &  699 &  77 & 11.6 & 3176 & 2902 & 1615 & 2.0 \\
+Indefinite Hessian   & 2634 & 1539 & 909 &  2.8 & 2935 & 1817 & 1121 & 2.6 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The more the objective costs, the smaller the gain for the whole solve. Where the Hessian
+is often indefinite, the fallback does most of the work and less is gained. The script
+\code{bench/speed.R} in the source repository repeats the measurement.
+
+\textbf{Threads.} The package does not set the number of threads of the BLAS. Set it
+before R starts, for example with \code{OPENBLAS\_NUM\_THREADS=1}. This matters most when
+you run several R processes at the same time.
+
+\begin{thebibliography}{9}
+\bibitem{brent} R.\ P.\ Brent (1973). \emph{Algorithms for Minimization without
+  Derivatives}. Prentice-Hall, Englewood Cliffs, NJ.
+\bibitem{trust} C.\ J.\ Geyer. \emph{trust: Trust Region Optimization}. R package
+  version 0.1-9. \url{https://CRAN.R-project.org/package=trust}
+\bibitem{more} J.\ J.\ Mor\'e and D.\ C.\ Sorensen (1983). Computing a trust region step.
+  \emph{SIAM Journal on Scientific and Statistical Computing} 4(3), 553--572.
+  \url{https://doi.org/10.1137/0904038}
+\end{thebibliography}
+
+\end{document}

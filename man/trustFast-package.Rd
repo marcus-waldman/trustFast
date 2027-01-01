@@ -25,6 +25,8 @@
   splitting it: give it as \code{fn}, and \code{function(x, out) out$hessian} as
   \code{hess}.
 
+  The guide \code{vignette("trustFast")} explains the use and the method.
+
   The package does not set the number of threads of the BLAS. That is done outside
   R, for example with the environment variable \code{OPENBLAS_NUM_THREADS}.
 }

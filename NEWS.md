@@ -7,3 +7,5 @@ First version, not released.
   factorization, stopping rule on the gradient. The result tells how many steps
   needed the eigenvalue method (`n_fallback`) and whether the Hessian at the end has
   a Cholesky factorization (`chol_ok`).
+* A guide, `vignette("trustFast")`, and an example of an objective in C,
+  `system.file("examples", "logit.c", package = "trustFast")`.

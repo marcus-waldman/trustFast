@@ -12,6 +12,14 @@ region method written in C. It starts from the R package
 The package contains no objective functions; you supply your own. It needs
 nothing but R when running.
 
+## Documentation
+
+- [Guide (PDF)](docs/trustFast-guide.pdf): worked examples, how to read the result, an
+  objective in C, and how the method works. With the package built from source
+  including vignettes, also `vignette("trustFast")`.
+- [Reference manual (PDF)](docs/trustFast-manual.pdf): the help pages, also
+  `?trust_fast` and `?trust_compat` in R.
+
 ## Install
 
 A C compiler is needed. From R, with the package `remotes`:
@@ -56,7 +64,7 @@ o$par
   `"iteration limit"`, `"no further progress"` and `"not finite at the start"`.
 - **"converged" does not prove that a minimum exists.** Where none exists, the
   gradient can still become small while the parameters grow. A long last step
-  on the boundary (`step_length`, `step_boundary`) is the usual sign.
+  (`step_length`) is the usual sign, on the boundary of the trust region or not.
 - **Failed Cholesky factorizations** do no harm: the step then comes from the
   eigenvalue method. `n_fallback` counts such steps, and `chol_ok` tells whether
   the Hessian at the end has a factorization. For a nearly singular Hessian look at
@@ -66,7 +74,8 @@ o$par
   `par = last$par` and `rinit = max(last$radius, r0)`, where `r0` is the radius you
   would use without it. After `"no further progress"` the radius can be as small
   as rounding error, and a solve that starts from it ends at once.
-- **An objective in C:** call it with `.Call` inside `fn` and `hess`.
+- **An objective in C:** call it with `.Call` inside `fn` and `hess`. The guide has a
+  complete example, [inst/examples/logit.c](inst/examples/logit.c).
 
 ## Coming from `trust`
 
@@ -125,6 +134,9 @@ OPENBLAS_NUM_THREADS=1 Rscript bench/speed.R
 ```bash
 R CMD build . && R CMD check --as-cran trustFast_*.tar.gz
 ```
+
+The PDFs in `docs/` are built with `sh docs/build.sh`, which needs LaTeX and the
+installed package. Run it after every change of the guide or the help pages.
 
 ## License
 
