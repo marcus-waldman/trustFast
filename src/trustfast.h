@@ -75,6 +75,8 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
 SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP rmax,
                     SEXP parscale, SEXP iters, SEXP fterm, SEXP mterm,
                     SEXP minimize, SEXP blather);
+SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax, SEXP parscale,
+                  SEXP iterlim, SEXP minimize, SEXP gterm, SEXP with_out, SEXP trace);
 SEXP C_zero(SEXP f, SEXP lower, SEXP upper, SEXP tol, SEXP maxit);
 SEXP C_step(SEXP B, SEXP g, SEXP radius);
 

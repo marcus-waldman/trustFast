@@ -1,0 +1,262 @@
+# fn and hess from an objective in the form of trust, with a record of calls
+split <- function(f) {
+  force(f)
+  log <- new.env(); log$fn <- list(); log$hess <- list(); log$out <- list()
+  list(log = log,
+       fn = function(par) {
+         log$fn <- c(log$fn, list(par))
+         o <- f(par); c(o[names(o) != "hessian"], list(id = length(log$fn)))
+       },
+       hess = function(par, out) {
+         log$hess <- c(log$hess, list(par)); log$out <- c(log$out, list(out))
+         f(par)$hessian
+       })
+}
+fast <- function(problem, ...) {
+  names(problem)[1:4] <- c("f", "par", "rinit", "rmax")
+  s <- split(problem$f); problem$f <- NULL
+  o <- do.call(trust_fast, c(list(s$fn, s$hess), problem, list(...)))
+  o$log <- s$log
+  o
+}
+quadratic <- function(B, b) function(x)
+  list(value = sum(x * (B %*% x)) / 2 + sum(b * x), gradient = drop(B %*% x) + b, hessian = B)
+fourth <- function(x) list(value = sum(x^4), gradient = 4 * x^3, hessian = diag(12 * x^2, length(x)))
+
+test_that("same end points as trust", {
+  skip_if_not_installed("trust")
+  for (name in setdiff(names(problems()), c("iterlim_2", "unequal", "ball"))) {
+    a <- call_with(trust::trust, problems()[[name]], fterm = 1e-14, mterm = 1e-14)
+    b <- fast(problems()[[name]], gterm = 1e-8)
+    expect_equal(b$status, "converged", info = name)
+    # the exact hard case has two solutions; the sign of an eigenvector decides
+    d <- if (grepl("hard|tie", name)) abs(b$par) - abs(a$argument) else b$par - a$argument
+    if (name != "tie_lowest") expect_lt(max(abs(d)), 1e-8, label = name)
+    expect_equal(b$value, unname(a$value), tolerance = 1e-10, info = name)
+  }
+})
+
+test_that("elements of the value", {
+  o <- trust_fast(function(x) rosenbrock(x)[1:2], function(x) rosenbrock(x)$hessian,
+                  c(a = 3, b = 1), 1, 5)
+  expect_named(o, c("par", "value", "gradient", "hessian", "status", "iterations", "radius",
+                    "n_fn", "n_hess", "step_length", "step_boundary"))
+  expect_named(o$par, c("a", "b"))
+  expect_equal(o[c("value", "gradient", "hessian")], rosenbrock(o$par), ignore_attr = TRUE)
+  m <- fast(problems()$rosenbrock_max); n <- fast(problems()$rosenbrock)
+  expect_equal(m$par, unname(n$par)); expect_equal(m$value, -n$value); expect_equal(m$hessian, -n$hessian)
+})
+
+test_that("one call of fn for each iteration, hess only at accepted points", {
+  for (name in names(problems())) {
+    o <- fast(problems()[[name]])
+    L <- o$log
+    expect_equal(c(o$n_fn, o$n_hess), c(length(L$fn), length(L$hess)), info = name)
+    expect_equal(o$n_fn, o$iterations + 1, info = name)
+    # every list handed to hess comes from the call of fn at that very point
+    at <- vapply(L$out, `[[`, 0, "id")
+    expect_identical(unname(L$hess), unname(L$fn[at]), info = name)
+    # the accepted points: each better than the last (or equal up to rounding)
+    v <- vapply(L$out, `[[`, 0, "value") * if (isFALSE(problems()[[name]]$minimize)) -1 else 1
+    expect_true(all(diff(v) <= 1e-12 * pmax(1, abs(v[-1]))), info = name)
+    expect_true(all(diff(at) >= 1), info = name)
+    expect_equal(unname(L$hess[[length(L$hess)]]), unname(o$par), info = name)
+  }
+  expect_gt(o <- with(fast(problems()$rosenbrock_far), iterations + 1 - n_hess), 0)
+})
+
+test_that("hess without 'out' is called with the parameters only", {
+  n <- 0
+  o <- trust_fast(rosenbrock, function(...) { n <<- max(n, ...length()); rosenbrock(..1)$hessian },
+                  c(3, 1), 1, 5)
+  expect_equal(n, 1)
+  expect_equal(o$status, "converged")
+})
+
+test_that("each call gets a new parameter vector", {
+  kept <- list()
+  o <- trust_fast(function(x) { kept <<- c(kept, list(x)); rosenbrock(x) },
+                  function(x) rosenbrock(x)$hessian, c(3, 1), 1, 5)
+  expect_equal(nrow(unique(do.call(rbind, kept))), length(kept))
+})
+
+test_that("radius", {
+  # interior Newton step: not doubled
+  o <- fast(list(quadratic(diag(2), c(-0.1, 0)), c(0, 0), 1, 10))
+  expect_equal(o[c("iterations", "radius", "step_boundary", "step_length")],
+               list(iterations = 1L, radius = 1, step_boundary = FALSE, step_length = 0.1))
+  # boundary steps, all predictions exact: 1, 2, 4, then rmax
+  o <- fast(list(quadratic(diag(2), c(-100, 0)), c(0, 0), 1, 5), iterlim = 4)
+  expect_equal(vapply(o$log$fn, `[`, 0, 1), c(0, 1, 3, 7, 12), tolerance = 1e-3)
+  expect_equal(o$radius, 5)
+  # a rejected interior step of length 0.01 with radius 1: then 0.0025
+  f <- function(x) list(value = if (x == 0) 0 else 1, gradient = 1, hessian = matrix(100))
+  o <- fast(list(f, 0, 1, 1), iterlim = 3)
+  expect_equal(unlist(o$log$fn), -c(0, 0.01, 0.01 / 4, 0.01 / 16), tolerance = 2e-3)
+  expect_equal(o$radius, 0.01 / 64, tolerance = 2e-3)
+  expect_equal(c(o$n_hess, o$step_length), c(1, 0))
+})
+
+test_that("start at a minimum, a saddle point, a maximum, a flat minimum", {
+  o <- fast(list(rosenbrock, c(1, 1), 1, 5)); expect_equal(c(o$iterations, o$n_fn), c(0, 1))
+  expect_equal(o$status, "converged")
+  o <- fast(list(fourth, c(0, 0, 0), 1, 5)); expect_equal(o$iterations, 0)
+  expect_equal(o$status, "converged")
+  for (d in list(c(-1, 1), c(-1, -2), c(-1e-3, 1))) {
+    o <- fast(list(quartic(d, c(0, 0)), c(0, 0), 0.1, 5), gterm = 1e-10)
+    expect_equal(o$status, "converged")
+    expect_equal(sort(abs(o$par)), sort(sqrt(pmax(0, -d))), tolerance = 1e-5)
+  }
+})
+
+test_that("values that are not finite", {
+  for (bad in list(Inf, NaN, NA_real_, NA)) {
+    o <- trust_fast(failing(rosenbrock, 2, function(o) list(value = bad)),
+                    function(x) rosenbrock(x)$hessian, c(3, 1), 1, 5)
+    expect_equal(o$status, "converged")
+    o <- fast(list(function(x) list(value = bad), 1, 1, 5))
+    expect_equal(o$status, "not finite at the start")
+    expect_equal(c(o$n_fn, o$n_hess), 1:0)
+  }
+  o <- trust_fast(failing(rosenbrock, 2, function(o) { o$gradient[2] <- NaN; o }),
+                  function(x) rosenbrock(x)$hessian, c(3, 1), 1, 5)
+  expect_equal(o$status, "converged")
+  expect_equal(fast(problems()$ball)$status, "converged")
+  f <- function(x) list(value = if (x > 2) -Inf else -x, gradient = -1, hessian = matrix(0))
+  expect_error(fast(list(f, 0, 1, 5)), "no minimum")
+  expect_error(fast(list(negate(f), 0, 1, 5), minimize = FALSE), "no maximum")
+})
+
+test_that("rounding noise ends the search before the iteration limit", {
+  for (seed in 1:30) for (size in c(1e-13, 1e-10, 1e-6)) {
+    set.seed(seed)
+    f <- logistic(5, seed)
+    noisy <- function(x) { o <- f(x); o$value <- o$value + size * runif(1, -1, 1); o }
+    o <- fast(list(noisy, rep(0, 5), 1, 100), gterm = 1e-13, iterlim = 200)
+    expect_true(o$status %in% c("no further progress", "converged"), info = paste(seed, size))
+    expect_lt(max(abs(o$gradient)), sqrt(size) * 100)
+  }
+})
+
+test_that("each status", {
+  expect_equal(fast(problems()$iterlim_2)$status, "iteration limit")
+  expect_equal(fast(problems()$iterlim_2)$iterations, 2)
+  expect_equal(fast(list(rosenbrock, c(3, 1), 1, 5, iterlim = 0))$iterations, 0)
+  # the gradient is wrong, so no step helps
+  wrong <- function(x) list(value = sum(x^2), gradient = -2 * x - 1, hessian = diag(2, 2))
+  o <- fast(list(wrong, c(1, 1), 1, 5)); expect_equal(o$status, "no further progress")
+  expect_lt(o$iterations, 60)
+})
+
+test_that("no minimum: the last step is long and on the boundary", {
+  o <- fast(list(function(x) list(value = exp(-x), gradient = -exp(-x), hessian = matrix(exp(-x))),
+                 0, 0.1, 1e3))
+  expect_equal(o$status, "converged")
+  o <- fast(list(function(x) list(value = -x, gradient = -1, hessian = matrix(0)), 0, 1, 1e3))
+  expect_equal(o[c("status", "step_boundary", "radius")],
+               list(status = "iteration limit", step_boundary = TRUE, radius = 1e3))
+})
+
+test_that("parscale: the same as solving the scaled problem", {
+  ps <- c(4, 0.5)
+  scaled <- function(y) { o <- rosenbrock(y / ps)
+    list(value = o$value, gradient = o$gradient / ps, hessian = o$hessian / outer(ps, ps)) }
+  a <- fast(list(rosenbrock, c(3, 1), 1, 5), parscale = ps)
+  b <- fast(list(scaled, c(3, 1) * ps, 1, 5))
+  expect_equal(a$par, b$par / ps); expect_equal(a$iterations, b$iterations)
+  expect_equal(a$radius, b$radius)
+})
+
+test_that("logistic regression against glm", {
+  for (p in c(3, 10)) {
+    f <- logistic(p, p, 200); d <- attr(f, "data")
+    o <- fast(list(f, rep(0, p), 1, 100), gterm = 1e-9)
+    g <- glm.fit(d$X, d$y, family = binomial(), control = glm.control(epsilon = 1e-15, maxit = 50))
+    expect_lt(max(abs(o$par - g$coefficients)), 1e-8)
+  }
+})
+
+test_that("a start from the last result", {
+  a <- fast(problems()$logistic39)
+  b <- fast(list(logistic(39, 3), a$par, a$radius, 100))
+  expect_equal(c(b$iterations, b$n_fn, b$n_hess), c(0, 1, 1))
+})
+
+test_that("the upper triangle is not read", {
+  f <- function(x) { o <- rosenbrock(x); o$hessian[1, 2] <- NaN; o }
+  expect_identical(fast(list(f, c(3, 1), 1, 5))$par, fast(problems()$rosenbrock)$par)
+})
+
+test_that("integers are converted", {
+  o <- trust_fast(function(x) list(value = 5L, gradient = c(0L, 0L)), function(x) diag(2L), c(1L, 2L), 1, 5)
+  expect_equal(o$status, "converged"); expect_equal(o$par, c(1, 2))
+  expect_error(trust_fast(function(x) list(value = 5L, gradient = c(0L, 0L)),
+                          function(x) matrix(c(1L, NA, NA, 1L), 2), c(1, 2), 1, 5), "row 2, column 1")
+})
+
+test_that("clear errors for wrong returns", {
+  h <- function(x) rosenbrock(x)$hessian
+  run <- function(fn = rosenbrock, hess = h, ...) trust_fast(fn, hess, c(3, 1), 1, 5, ...)
+  at <- function(k, how) failing(rosenbrock, k, how)
+  for (k in c(1, 3)) {
+    expect_error(run(at(k, function(o) stop("broken"))), "broken")
+    expect_error(run(at(k, function(o) 1)), "must return a list")
+    expect_error(run(at(k, function(o) NULL)), "must return a list")
+    expect_error(run(at(k, function(o) unname(o))), "'value'")
+    expect_error(run(at(k, function(o) o[-1])), "'value'")
+    expect_error(run(at(k, function(o) { o$value <- "a"; o })), "'value'")
+    expect_error(run(at(k, function(o) { o$value <- 1:2; o })), "length 1, not 2")
+    expect_error(run(at(k, function(o) o[-2])), "'gradient'")
+    expect_error(run(at(k, function(o) { o$gradient <- 1:3; o })), "length 2, not 3")
+  }
+  hk <- function(k, how) { i <- 0; function(x) { i <<- i + 1; if (i == k) how(h(x)) else h(x) } }
+  for (k in c(1, 3)) {
+    expect_error(run(hess = hk(k, function(H) stop("broken"))), "broken")
+    expect_error(run(hess = hk(k, function(H) NULL)), "numeric matrix")
+    expect_error(run(hess = hk(k, function(H) format(H))), "numeric matrix")
+    expect_error(run(hess = hk(k, function(H) as.data.frame(H))), "numeric matrix")
+    expect_error(run(hess = hk(k, function(H) c(H))), "2 by 2")
+    expect_error(run(hess = hk(k, function(H) diag(3))), "2 by 2")
+    expect_error(run(hess = hk(k, function(H) { H[2, 1] <- Inf; H })), "not finite in row 2, column 1")
+  }
+})
+
+test_that("clear errors for wrong arguments", {
+  run <- function(par = c(3, 1), rinit = 1, rmax = 5, ...)
+    trust_fast(rosenbrock, function(x) rosenbrock(x)$hessian, par, rinit, rmax, ...)
+  expect_error(run(numeric()), "at least one"); expect_error(run("a"), "numeric")
+  expect_error(run(c(1, NA)), "finite"); expect_error(run(rinit = 0), "rinit")
+  expect_error(run(rinit = 6), "rinit"); expect_error(run(rinit = 1:2), "one number")
+  expect_error(run(gterm = -1), "gterm"); expect_error(run(iterlim = NA), "one number")
+  expect_error(run(parscale = 1), "parscale"); expect_error(run(parscale = c(1, 0)), "parscale")
+  expect_error(run(minimize = NA), "TRUE or FALSE"); expect_error(run(trace = 1), "TRUE or FALSE")
+  expect_equal(run(iterlim = Inf, rmax = Inf)$status, "converged")
+})
+
+test_that("trace prints one line for each iteration", {
+  o <- NULL
+  out <- capture.output(o <- trust_fast(rosenbrock, function(x) rosenbrock(x)$hessian,
+                                        c(-1.2, 1), 1, 5, trace = TRUE))
+  expect_length(out, o$iterations + 2)
+  expect_match(out, "rejected", all = FALSE)
+})
+
+test_that("the functions may call trust_fast themselves, and an interrupt gets through", {
+  inner <- function(x) { fast(problems()$rosenbrock); rosenbrock(x) }
+  expect_equal(fast(list(inner, c(3, 1), 1, 5))$par, c(1, 1))
+  stop_now <- failing(rosenbrock, 3, function(o) stop(structure(class = c("interrupt", "condition"),
+                                                                list(message = "", call = NULL))))
+  expect_equal(tryCatch(fast(list(stop_now, c(3, 1), 1, 5)), interrupt = function(e) "caught"), "caught")
+})
+
+test_that("garbage collection at every allocation", {
+  f <- logistic(3, 1, 20)
+  want <- list(fast(list(f, rep(0, 3), 0.5, 10))$par, trust_compat(f, rep(0, 3), 0.5, 10, blather = TRUE))
+  fn <- function(x) f(x)[1:2]; h <- function(x, out) f(x)$hessian
+  # integer and named results take the paths that allocate most
+  gctorture(TRUE); on.exit(gctorture(FALSE))
+  a <- trust_fast(fn, h, rep(0, 3), 0.5, 10)
+  b <- trust_compat(f, rep(0, 3), 0.5, 10, blather = TRUE)
+  gctorture(FALSE)
+  expect_equal(list(a$par, b), want)
+})

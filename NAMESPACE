@@ -1,2 +1,3 @@
 useDynLib(trustFast, .registration = TRUE)
 export(trust_compat)
+export(trust_fast)

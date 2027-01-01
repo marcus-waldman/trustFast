@@ -10,7 +10,7 @@ change <- function(B, g, s) sum(s * (g + drop(B %*% s) / 2))
 best <- function(B, g, r) {
   e <- eigen(B, symmetric = TRUE); q <- drop(crossprod(e$vectors, g)); v <- e$values
   value <- function(w) change(B, g, drop(e$vectors %*% w))
-  len <- function(x) { m <- max(abs(x)); if (m == 0) 0 else m * sqrt(sum((x / m)^2)) }
+  len <- function(x) { m <- max(0, abs(x)); if (m == 0) 0 else m * sqrt(sum((x / m)^2)) }
   low <- min(v)
   if (low > 0 && len(q / v) <= r) return(value(-q / v))
   b <- v - low; k <- b > 0
