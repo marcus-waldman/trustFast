@@ -260,3 +260,11 @@ test_that("garbage collection at every allocation", {
   gctorture(FALSE)
   expect_equal(list(a$par, b), want)
 })
+
+test_that("an objective for trust works without being split", {
+  n <- 0
+  f <- function(x) { n <<- n + 1; rosenbrock(x) }
+  o <- trust_fast(f, function(x, out) out$hessian, c(3, 1), 1, 5)
+  expect_equal(o$status, "converged")
+  expect_equal(n, o$n_fn)
+})

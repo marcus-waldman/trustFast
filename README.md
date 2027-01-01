@@ -1,0 +1,119 @@
+# trustFast
+
+Local optimization of a function with known gradient and Hessian, by a trust
+region method written in C. It starts from the R package
+[trust](https://CRAN.R-project.org/package=trust) 0.1-9 by Charles J. Geyer.
+
+| Function | Use it for |
+|---|---|
+| `trust_fast()` | New code. Value and gradient are separate from the Hessian, which is asked for only at the start and at accepted points |
+| `trust_compat()` | Existing code that calls `trust::trust()`. Same arguments, value, stopping rules and sequence of steps |
+
+The package contains no objective functions; you supply your own. It needs
+nothing but R when running.
+
+## Install
+
+From a clone of this folder (a C compiler is needed):
+
+```bash
+R CMD INSTALL .
+```
+
+## Use
+
+A logistic regression with a small penalty. `fn` returns value and gradient, and
+whatever else `hess` can use again, here the fitted probabilities:
+
+```r
+library(trustFast)
+set.seed(1)
+X <- cbind(1, matrix(rnorm(400), 100))
+y <- rbinom(100, 1, plogis(X[, 2]))
+
+fn <- function(b) {
+  eta <- drop(X %*% b)
+  pr <- plogis(eta)
+  list(value = sum(log1p(exp(eta)) - y * eta) + sum(b^2) / 2,
+       gradient = drop(crossprod(X, pr - y)) + b,
+       pr = pr)
+}
+hess <- function(b, out) crossprod(X * sqrt(out$pr * (1 - out$pr))) + diag(5)
+
+o <- trust_fast(fn, hess, rep(0, 5), rinit = 1, rmax = 100)
+o$status   # "converged"
+o$par
+```
+
+- **Check `status`.** Only `"converged"` means that the gradient is within `gterm`
+  and the Hessian has no negative eigenvalue beyond rounding. The others are
+  `"iteration limit"`, `"no further progress"` and `"not finite at the start"`.
+- **"converged" does not prove that a minimum exists.** Where none exists, the
+  gradient can still become small while the parameters grow. A long last step
+  on the boundary (`step_length`, `step_boundary`) is the usual sign.
+- **Only the lower triangle of the Hessian is read.**
+- **A series of similar problems:** pass `par` and `radius` of the last result as
+  `par` and `rinit`.
+- **An objective in C:** call it with `.Call` inside `fn` and `hess`.
+
+## Coming from `trust`
+
+Without other changes, replace `trust(` by `trust_compat(`. To gain the most, move
+to `trust_fast`:
+
+| `trust` | `trust_fast` |
+|---|---|
+| `objfun` returns `value`, `gradient`, `hessian` | `fn` returns `value`, `gradient`; `hess` returns the matrix |
+| `parinit` | `par` |
+| `...` | none: use variables around the function |
+| `fterm`, `mterm`: small change of the value | `gterm`: largest element of the gradient |
+| `blather = TRUE` returns the path | `trace = TRUE` prints it |
+| result `argument` | `par` |
+| result `converged` | `status == "converged"` |
+| value `NaN` is an error | the point is rejected |
+| an error in the objective is caught and returned | it stops the call |
+
+An objective written for `trust` works without being split, at the price of
+Hessians that are computed and not used:
+
+```r
+o <- trust_fast(objfun, function(x, out) out$hessian, parinit, rinit, rmax)
+```
+
+## Speed
+
+Median time per solve compared with `trust`, 40 parameters, 50 invented problems,
+one thread, one run on one workstation:
+
+| Problem | Time in the package alone | Whole solve |
+|---|---|---|
+| Logistic regression, few rows | 11 times faster | 4.5 times |
+| Logistic regression, 2,000 rows | 12 times | 1.9 times |
+| Hessian with many negative eigenvalues | 2.8 times | 2.6 times |
+
+The more the objective itself costs, the smaller the gain. The stopping rules of
+the two functions differ. All sizes are in [SPEC.md](SPEC.md), section 12; to
+repeat the measurement (about a minute):
+
+```bash
+OPENBLAS_NUM_THREADS=1 Rscript bench/speed.R
+```
+
+## For developers
+
+- `SPEC.md`: what the package must do and why, and what the build changed.
+- `src/fast.c`, `src/compat.c`: the two solvers. `src/step.c`: the step.
+  `src/root.c`: the root search. `src/linalg.c`: eigendecomposition and products.
+- `tests/testthat/test-trust-record.R` records what `trust` does;
+  `test-compat.R` compares the port with it. Tests use standard functions and
+  invented data only.
+
+```bash
+R CMD build . && R CMD check --as-cran trustFast_*.tar.gz
+```
+
+## License
+
+MIT. The algorithm, checks and return value of `trust_compat()`, and the
+eigenvalue method of the step, are ported from `trust`, copyright 2005, 2008
+Charles J. Geyer. See `LICENSE` and `DESCRIPTION`.
