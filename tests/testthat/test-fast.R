@@ -362,3 +362,69 @@ test_that("steps by the eigenvalue method are counted, and the last Cholesky rep
   expect_equal(what(fast(list(function(x) list(value = NaN), 1, 1, 5))),
                list("not finite at the start", 0L, NA))
 })
+
+test_that("a constant that hides all changes of the value does not stop the search", {
+  # convex quadratic: the first step raises the largest gradient element, and
+  # lowers the length of the gradient
+  B <- diag(1e-8, 39); B[1:2, 1:2] <- 1e-11 * matrix(c(1, -2, -2, 5), 2)
+  f <- quadratic(B, c(1e-8, 9e-9, rep(0, 37)))
+  for (c in c(0, 1e10)) {
+    o <- fast(list(change(f, c = c), rep(0, 39), 1, 1e6), gterm = 1e-10)
+    expect_equal(o$status, "converged", info = paste(c))
+    expect_equal(o$par, c(-6800, -2900, rep(0, 37)))
+  }
+  # convex, not quadratic: needs several shorter steps in a row
+  for (seed in 1:20) {
+    set.seed(seed); A <- matrix(rnorm(25), 5); m <- 20 * rnorm(5)
+    f <- function(x) {
+      u <- drop(A %*% (x - m)); d <- sqrt(1 + u^2)
+      list(value = sum(d), gradient = drop(crossprod(A, u / d)), hessian = crossprod(A * d^-1.5))
+    }
+    o <- fast(list(change(f, 1e-8, 1e10), rep(0, 5), 1, 1e4), gterm = 1e-14, iterlim = 1000)
+    expect_equal(o$status, "converged", info = paste(seed))
+    expect_equal(o$par, m, tolerance = 1e-4)
+  }
+  # away from a saddle point, where the gradient has to rise
+  o <- fast(list(change(quartic(c(-1, 1), c(0, 0)), 1e-8, 1e10), c(0, 0), 0.1, 5), gterm = 1e-14)
+  expect_equal(o$status, "converged")
+  expect_equal(abs(o$par), c(1, 0), tolerance = 1e-5)
+})
+
+test_that("the radius grows while the value hides the changes", {
+  f <- function(x) list(value = 1e16 + 5e-13 * (x - 1e5)^2, gradient = 1e-12 * (x - 1e5),
+                        hessian = matrix(1e-12))
+  o <- fast(list(f, 0, 1, 1e6), gterm = 1e-10)
+  expect_equal(o$status, "converged"); expect_equal(o$par, 1e5)
+})
+
+test_that("very large and very small functions", {
+  # the first step is one of the eigenvalue method; squares of k are 0 or infinite
+  f <- function(x) list(value = sum(x^4) / 4 + x[1], gradient = x^3 + c(1, rep(0, 38)),
+                        hessian = diag(3 * x^2))
+  for (k in c(1, 1e155, 1e200, 1e300, 1e-155, 1e-200, 1e-290)) {
+    o <- fast(list(change(f, k), rep(0, 39), 1, 1e6), gterm = 1e-10 * k)
+    expect_equal(o$status, "converged", info = paste(k))
+    expect_equal(o$par, c(-1, rep(0, 38)), info = paste(k))
+  }
+  # indefinite: the same step for every factor, lambda in proportion
+  B <- diag(c(-1, 2, 3)); g <- c(0.5, 1, -1); r <- c(0.1, 1, 10)
+  step <- function(k) .Call(C_step, k * B, k * g, r)
+  for (k in 2^c(-900, 600, 1000)) {
+    expect_equal(step(k)$step, step(1)$step, info = paste(k))
+    expect_equal(step(k)$lambda / k, step(1)$lambda, info = paste(k))
+  }
+})
+
+test_that("a Newton step that ends exactly on the radius is on the boundary", {
+  f <- quadratic(matrix(1), -1)
+  flag <- function(r) unlist(fast(list(f, 0, r, 5), iterlim = 1)[c("step_length", "step_boundary", "radius")])
+  expect_equal(flag(1), c(step_length = 1, step_boundary = 1, radius = 1))
+  expect_equal(flag(1.01), c(step_length = 1, step_boundary = 0, radius = 1.01))
+})
+
+test_that("the fallback count starts anew with every step", {
+  f <- function(x) list(value = x^4 / 4 - x^2 / 2, gradient = x^3 - x, hessian = matrix(3 * x^2 - 1))
+  o <- fast(list(f, 0, 0.1, 1e6), gterm = 1e-10)
+  expect_equal(o$n_fallback, 3L); expect_gt(o$iterations, 3L)
+  expect_equal(o$status, "converged")
+})

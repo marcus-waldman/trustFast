@@ -103,4 +103,5 @@ void tf_eig_decompose(tf_eig *e, const double *B, const double *g)
     for (size_t j = 0; j < P; j++)
         for (size_t i = 0; i < P; i++) e->a[j + i * P] = e->vec[i + j * P];
     tf_matvec(p, e->a, g, e->gq);
+    e->unit = 1.0;
 }

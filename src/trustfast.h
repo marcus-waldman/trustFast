@@ -28,6 +28,7 @@ typedef struct {
     int p, lwork, liwork;
     double *val, *vec;          /* eigenvalues, eigenvectors by column */
     double *gq;                 /* t(vec) %*% g */
+    double unit;                /* B = unit * what val says; tf_step rescales */
     double *w;                  /* p numbers, scratch */
     double *a;                  /* p x p, scratch */
     double *work;

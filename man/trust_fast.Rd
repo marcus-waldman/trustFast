@@ -68,7 +68,7 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
       goes on.}
     \item{\code{"iteration limit"}}{\code{iterlim} was reached.}
     \item{\code{"no further progress"}}{changes of the value are down to rounding
-      error and the gradient does not fall any more, or the radius is down to
+      error and shorter steps do not improve the gradient either, or the radius is down to
       rounding error. Common when \code{gterm} is smaller than the
       accuracy of \code{fn} allows; it can also mean that the gradient is wrong.}
     \item{\code{"not finite at the start"}}{the value or the gradient at

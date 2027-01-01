@@ -227,6 +227,25 @@ static int boundary(tf_work *w, const double *B, const double *g, double r,
     return solves(w, B, g, s, lambda);
 }
 
+/* Divides eigenvalues and gradient by a common power of 2, so that the largest
+   of them is near 1 and squares neither overflow nor vanish. The step stays the
+   same, lambda is divided too. Returns the factor that gives lambda back. */
+static double rescale(tf_eig *e)
+{
+    const double m = fmax(tf_maxabs(e->p, e->val), tf_maxabs(e->p, e->gq));
+    int k;
+
+    if (!(m > 0.0) || !R_FINITE(m)) return 1.0;
+    frexp(m, &k);
+    k--;                                /* m / 2^k is in [1, 2) */
+    for (int i = 0; i < e->p; i++) {
+        e->val[i] = ldexp(e->val[i], -k);
+        e->gq[i] = ldexp(e->gq[i], -k);
+    }
+    e->unit = ldexp(e->unit, k);
+    return e->unit;
+}
+
 /* Minimizes g's + s'Bs/2 for length of s <= r. B is read in the lower triangle
    only; B and g must be finite, r > 0. Returns TF_NAN if there is no usable
    step. info->nfact counts the Cholesky factorizations used, with the one of B. */
@@ -262,10 +281,13 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
         tf_eig_decompose(&w->e, B, g);
         w->eig = 1;
     }
+    const double unit = rescale(&w->e);
     /* The root search goes on to rounding level here. The tolerance that trust
        uses is absolute and can be larger than lambda itself. */
     if (tf_eig_step(&w->e, r, DBL_MIN, 0, s, &info->lambda, &info->type) == TF_NAN)
         return TF_NAN;
+    info->lambda *= unit;
+    if (!R_FINITE(info->lambda)) return TF_NAN;
     if (info->lambda < 0.0) info->lambda = 0.0;
     info->norm = tf_norm(p, s);
     multiply(w, B, s);

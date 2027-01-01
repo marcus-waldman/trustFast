@@ -5,9 +5,11 @@
 enum { ST_CONVERGED = 1, ST_ITERLIM, ST_NOPROGRESS, ST_NOTFINITE };
 
 /* Changes of the value up to ROUNDING * max(1, |value|) may be rounding error:
-   the gradient then decides as well. Up to EXACT * |value| they certainly are. */
+   the gradient then decides. Up to EXACT * |value| they certainly are, and the
+   search ends after STALLS rejected steps of that size in a row. */
 #define ROUNDING 1e-12
 #define EXACT (10.0 * DBL_EPSILON)
+#define STALLS 10
 
 typedef struct {
     int p, sign;                /* sign: 1 minimize, -1 maximize */
@@ -138,6 +140,24 @@ static int curvature_ok(tf_work *w, const double *B, const double *g)
     return low >= -p * DBL_EPSILON * fmax(fabs(low), fabs(high));
 }
 
+/* For a step whose change of the value is lost in rounding: accept it? The
+   change then comes from the gradients at both ends, s'(g0 + g1)/2, which is
+   exact for a quadratic. The length of the gradient must fall as well, unless
+   the step leads away from a saddle point. It falls in every step for a convex
+   quadratic; its largest element need not. Sets *ratio to actual / predicted. */
+static int accept_by_gradient(tf_work *w, const double *B, const double *g0,
+                              const double *g1, const double *s, double pred,
+                              double *ratio)
+{
+    const int p = w->p, one = 1;
+    double sum = 0.0;
+
+    for (int i = 0; i < p; i++) sum += s[i] * (0.5 * g0[i] + 0.5 * g1[i]);
+    *ratio = pred < 0.0 ? sum / pred : R_NegInf;
+    const int down = F77_CALL(dnrm2)(&p, g1, &one) < F77_CALL(dnrm2)(&p, g0, &one);
+    return *ratio >= 0.25 && (down || !curvature_ok(w, B, g0));
+}
+
 /* par: numeric; its attributes go to every argument of fn and hess. parscale:
    numeric or NULL. env holds the functions under the names fn and hess. */
 SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
@@ -168,7 +188,7 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     PROTECT_WITH_INDEX(b.out = R_NilValue, &b.index);
     PROTECT_WITH_INDEX(H, &ih);
 
-    int status = 0, iter = 0, last_boundary = 0, nfallback = 0;
+    int status = 0, iter = 0, last_boundary = 0, nfallback = 0, stalls = 0;
     double last_length = 0.0, gmax = 0.0;
 
     memcpy(cur->x, REAL(par), P * sizeof(double));
@@ -218,15 +238,14 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             const double small = ROUNDING * fmax(1.0, fabs(cur->f));
             newmax = tf_maxabs(p, trial->g);
             const double size = fmax(fabs(change), fabs(info.pred));
-            const double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
-            int grow = ratio > 0.75;
+            double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
             accept = ratio >= 0.25;
             if (!accept && size <= small) {
-                /* the value may be too coarse to show a decrease */
-                if (newmax < gmax) accept = grow = 1;
-                else if (size <= EXACT * fabs(cur->f)) status = ST_NOPROGRESS;
+                accept = accept_by_gradient(&w, B, cur->g, trial->g, s, info.pred, &ratio);
+                if (!accept && size <= EXACT * fabs(cur->f) && ++stalls >= STALLS)
+                    status = ST_NOPROGRESS;
             }
-            if (grow && !interior) r = fmin(2.0 * r, rmax);
+            if (accept && ratio > 0.75 && !interior) r = fmin(2.0 * r, rmax);
         }
         if (trace)
             Rprintf("%5d %16.9g %10.3g %10.3g %10.3g  %s%s\n", iter, pr.sign * trial->f,
@@ -238,7 +257,8 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             point *t = cur; cur = trial; trial = t;
             gmax = newmax;
             last_length = info.norm;
-            last_boundary = !interior;
+            last_boundary = !interior || info.norm >= used;
+            stalls = 0;
             REPROTECT(H = call_hess(&pr, cur, B), ih);
             tf_work_reset(&w);
         } else {
