@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
     double lambda, norm, pred;  /* pred: predicted change, g's + s'Bs/2 */
     int type, nfact;
+    int fallback;               /* was the eigenvalue method used? */
 } tf_stepinfo;
 
 /* linalg.c */

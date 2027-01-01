@@ -154,6 +154,8 @@ Opus writes the code and Fable reviews it **(PI, 2027-01-01)**. The trustFast se
 - **`rmax` may be missing** in `trust_compat` until it is needed, as in `trust`. Other differences for arguments of unusual types are in the help page.
 - **Tests added** for all of this, for the acceptance limit of 1/4, for the check of the residual, and for a real interrupt.
 
+**Added after the review:** `trust_fast` returns `n_fallback`, the number of steps found by the eigenvalue method, and `chol_ok`, whether the Hessian at the end has a Cholesky factorization. Not reviewed.
+
 **Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.
 - **Names on the objective's value.** If `objfun` returns a named value, `trust` carries the name into `rho`, `valpath` and `valtry`. `trust_compat` leaves it out.

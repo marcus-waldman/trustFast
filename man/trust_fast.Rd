@@ -74,6 +74,16 @@ trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
   \item{iterations}{number of iterations.}
   \item{radius}{the radius at the end.}
   \item{n_fn, n_hess}{number of calls of \code{fn} and of \code{hess}.}
+  \item{n_fallback}{number of steps, rejected ones included, that were found by
+    the eigenvalue method because the Cholesky factorization failed or its step
+    was not accurate enough. Such steps are as good as the others; the number
+    shows where the Hessian was not positive definite, or nearly singular.}
+  \item{chol_ok}{does the Hessian at the end have a Cholesky factorization?
+    (Its negative, when maximizing; after division by \code{parscale}.)
+    \code{NA} if \code{hess} was not called. \code{TRUE} does not show
+    that the solution is well determined: the factorization can succeed for a
+    Hessian that is singular up to rounding. Look at the eigenvalues of
+    \code{hessian} for that.}
   \item{step_length, step_boundary}{length of the last accepted step, and
     whether it was on the boundary of the trust region; 0 and \code{FALSE} if
     no step was accepted.}

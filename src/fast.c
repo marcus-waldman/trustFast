@@ -168,7 +168,7 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     PROTECT_WITH_INDEX(b.out = R_NilValue, &b.index);
     PROTECT_WITH_INDEX(H, &ih);
 
-    int status = 0, iter = 0, last_boundary = 0;
+    int status = 0, iter = 0, last_boundary = 0, nfallback = 0;
     double last_length = 0.0, gmax = 0.0;
 
     memcpy(cur->x, REAL(par), P * sizeof(double));
@@ -195,7 +195,9 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             break;
         }
         iter++;
-        if (tf_step(&w, B, cur->g, r, s, &info) != TF_OK) {
+        const int code = tf_step(&w, B, cur->g, r, s, &info);
+        nfallback += info.fallback;
+        if (code != TF_OK) {
             status = ST_NOPROGRESS;
             break;
         }
@@ -251,7 +253,8 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     }
 
     const char *names[] = { "par", "value", "gradient", "hessian", "status", "iterations",
-                            "radius", "n_fn", "n_hess", "step_length", "step_boundary", "" };
+                            "radius", "n_fn", "n_hess", "n_fallback", "chol_ok",
+                            "step_length", "step_boundary", "" };
     SEXP ans = PROTECT(mkNamed(VECSXP, names));
     SET_VECTOR_ELT(ans, 0, new_par(&pr, cur->x));
     SET_VECTOR_ELT(ans, 1, ScalarReal(asReal(get(cur->out, "value"))));
@@ -262,8 +265,12 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
     SET_VECTOR_ELT(ans, 6, ScalarReal(r));
     SET_VECTOR_ELT(ans, 7, ScalarInteger(pr.nfn));
     SET_VECTOR_ELT(ans, 8, ScalarInteger(pr.nhess));
-    SET_VECTOR_ELT(ans, 9, ScalarReal(last_length));
-    SET_VECTOR_ELT(ans, 10, ScalarLogical(last_boundary));
+    SET_VECTOR_ELT(ans, 9, ScalarInteger(nfallback));
+    /* B is the Hessian at cur here; factorized before, except at the iteration limit */
+    SET_VECTOR_ELT(ans, 10, ScalarLogical(status == ST_NOTFINITE ? NA_LOGICAL
+                                                                 : tf_cholesky(&w, B)));
+    SET_VECTOR_ELT(ans, 11, ScalarReal(last_length));
+    SET_VECTOR_ELT(ans, 12, ScalarLogical(last_boundary));
     UNPROTECT(4);
     return ans;
 }

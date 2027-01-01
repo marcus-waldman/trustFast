@@ -40,7 +40,7 @@ test_that("elements of the value", {
   o <- trust_fast(function(x) rosenbrock(x)[1:2], function(x) rosenbrock(x)$hessian,
                   c(a = 3, b = 1), 1, 5)
   expect_named(o, c("par", "value", "gradient", "hessian", "status", "iterations", "radius",
-                    "n_fn", "n_hess", "step_length", "step_boundary"))
+                    "n_fn", "n_hess", "n_fallback", "chol_ok", "step_length", "step_boundary"))
   expect_named(o$par, c("a", "b"))
   expect_equal(o[c("value", "gradient", "hessian")], rosenbrock(o$par), ignore_attr = TRUE)
   m <- fast(problems()$rosenbrock_max); n <- fast(problems()$rosenbrock)
@@ -336,4 +336,29 @@ test_that("a series of problems: the radius after an end without progress", {
     expect_equal(b$status, "converged")
   }
   expect_gt(bad, 0)
+})
+
+test_that("steps by the eigenvalue method are counted, and the last Cholesky reported", {
+  what <- function(o) list(o$status, o$n_fallback, o$chol_ok)
+  # positive definite everywhere, also with boundary steps and when maximizing
+  expect_equal(what(fast(problems()$logistic20)), list("converged", 0L, TRUE))
+  f <- quadratic(diag(2), c(-100, 0))
+  expect_equal(what(fast(list(f, c(0, 0), 1, 5), iterlim = 4)), list("iteration limit", 0L, TRUE))
+  expect_equal(what(fast(list(negate(f), c(0, 0), 1, 500), minimize = FALSE)), list("converged", 0L, TRUE))
+  # never positive definite, every step rejected: each one counts
+  f <- function(x) list(value = if (x == 0) 0 else 1, gradient = 1, hessian = matrix(-100))
+  expect_equal(what(fast(list(f, 0, 1, 1), iterlim = 3)), list("iteration limit", 3L, FALSE))
+  # one step away from a saddle point; the points after it are positive definite
+  o <- fast(list(quartic(c(-1, 1), c(0, 0)), c(0, 0), 1, 5))
+  expect_equal(what(o), list("converged", 1L, TRUE))
+  # flat minimum: converged, but without a factorization
+  expect_equal(what(fast(list(fourth, c(0, 0), 1, 5))), list("converged", 0L, FALSE))
+  # the factorization exists, but its step is not accurate
+  set.seed(1); Q <- qr.Q(qr(matrix(rnorm(25), 5)))
+  B <- Q %*% (10^seq(0, -13, length.out = 5) * t(Q)); B <- (B + t(B)) / 2
+  o <- fast(list(quadratic(B, rnorm(5)), rep(0, 5), 1e15, 1e16), iterlim = 1)
+  expect_equal(o$n_fallback, 1L); expect_true(o$chol_ok)
+  # hess never called
+  expect_equal(what(fast(list(function(x) list(value = NaN), 1, 1, 5))),
+               list("not finite at the start", 0L, NA))
 })

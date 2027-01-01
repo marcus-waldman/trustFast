@@ -57,6 +57,10 @@ o$par
 - **"converged" does not prove that a minimum exists.** Where none exists, the
   gradient can still become small while the parameters grow. A long last step
   on the boundary (`step_length`, `step_boundary`) is the usual sign.
+- **Failed Cholesky factorizations** do no harm: the step then comes from the
+  eigenvalue method. `n_fallback` counts such steps, and `chol_ok` tells whether
+  the Hessian at the end has a factorization. For a nearly singular Hessian look at
+  its eigenvalues; `chol_ok` can be `TRUE` there.
 - **Only the lower triangle of the Hessian is read.**
 - **A series of similar problems:** start from the last result, with
   `par = last$par` and `rinit = max(last$radius, r0)`, where `r0` is the radius you

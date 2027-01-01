@@ -236,6 +236,7 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
     const int p = w->p;
 
     info->nfact = 1;
+    info->fallback = 0;
     if (tf_cholesky(w, B)) {
         if (w->nn < 0.0) {
             w->nn = solve(p, w->L0, g, w->sn);
@@ -256,6 +257,7 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
         }
     }
 
+    info->fallback = 1;
     if (!w->eig) {
         tf_eig_decompose(&w->e, B, g);
         w->eig = 1;
