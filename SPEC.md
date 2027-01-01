@@ -1,4 +1,4 @@
-# trustFast: specification, draft v0.11
+# trustFast: specification, draft v0.12
 
 Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. The package is built and reviewed; **section 12 lists what the build and the review changed, and the measurements.** Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
 
@@ -61,12 +61,14 @@ For a series of similar problems, pass the parameters of the previous result as 
    - **Boundary step.** If it exists and the step is too long: Newton's method on the length of the step, starting from lambda = 0, with one Cholesky factorization of B + lambda I each time (Moré and Sorensen 1983, doi:10.1137/0904038, checked against Crossref). It ends when the length is within 0.001 of the radius, relative.
    - **Fallback:** the eigendecomposition and the method of `trust`, with the "hard case", using the same code as `trust_compat`. It is used if the factorization fails; if the largest element of (B + lambda I)s + g exceeds 1e-6 times the largest element of g; or if 20 factorizations do not reach the radius. The decomposition is kept, so that a rejected step at the same point reuses it.
 2. Value and gradient at the trial point. Worse than any number (+Inf when minimizing) or not a number, or a gradient that is not finite: reject. Infinitely good (-Inf when minimizing): error, the function has no minimum.
-3. Ratio of the actual to the predicted decrease. When it is below 1/4 although both are at most `small` = 1e-12 x max(1, absolute value) in size, rounding may be the reason, and the gradients g0 and g1 at the two ends of the step s decide. (Changed in v0.9, v0.10 and v0.11, section 12.) Accept if the value is not more than `small` above the lowest one so far, and one of these holds:
+3. Ratio of the actual to the predicted decrease. When it is below 1/4 although both are at most `small` = 1e-12 x max(1, absolute value) in size, rounding may be the reason, and the gradients g0 and g1 at the two ends of the step s decide. (Changed in v0.9 to v0.12, section 12.) Never accept a value more than `small` above the lowest one so far. Call the value *flat* if it is at most 10 x machine precision x max(1, absolute value) above the lowest one. Accept if one of these holds:
    - s'g1 is at most a quarter of the predicted change, and g1 is the same as g0 (within 1e-6, relative), or shorter, or the Hessian has a negative eigenvalue beyond rounding. For a convex function s'g1 is an upper bound of the true change. Every step that is short enough qualifies.
    - g1 is shorter than every gradient since the value last changed by more than `small`, and s'(g0 + g1)/2 is at least a quarter of the predicted change. This is for Newton steps, where s'g1 is about 0.
 
-   Under the first, at most 20 steps are accepted without such a new shortest gradient, and 100 with the same gradient. So the search ends, also where the gradient is nothing but rounding error.
-4. Ratio below 1/4: reject, and set the radius to a quarter of **the length of the step**. (`trust` uses a quarter of the radius and can repeat the same step.) The Hessian is not asked for again. If the new radius is at most 4 x machine precision x max(1, length of the scaled point): stop with "no further progress". The same if a step is too short to change any parameter.
+   Both only if the value is flat, or its change is above s'g1 and the Hessian has no such negative eigenvalue. A convex function cannot change by more than s'g1, so what is above it is rounding error or noise; a rise below it may be real.
+
+   Under the first, at most 20 steps are accepted without a new shortest gradient, and 100 with the same gradient and a flat value. So the search ends, also where the gradient is nothing but rounding error.
+4. Ratio below 1/4: reject, and set the radius to a quarter of **the length of the step**. (`trust` uses a quarter of the radius and can repeat the same step.) The Hessian is not asked for again. Stop with "no further progress" after 40 rejected steps in a row, which make the radius smaller by 1e24, or if a step is too short to change any parameter. There is no other lower limit for the radius.
 5. Otherwise accept (also by the gradient, step 3). If the ratio is above 3/4 and the step is not an interior Newton step: double the radius, up to `rmax`.
 6. Hessian at the new point. Not finite: error.
 
@@ -182,7 +184,23 @@ The rule is now the one of section 5, step 3. Lengths whose squares overflow or 
 | 31 kinds of problem, 60 each: searches at the iteration limit | 1 | 5 | 0 |
 | 1,600 searches with `gterm = 0` or with values that hide the steps (8 kinds, 200 each): at the limit of 1,000 iterations | 14 | | 3 |
 
-Most of the 70 left are beyond what the numbers can resolve; in others the parameters differ in scale by many powers of 10, which is what `parscale` is for. Three of them converge with fc5dce7, two at rounding level. **For functions whose values are all below about 1e-12** a step can lead uphill by up to 1e-12; multiply such a function by a constant.
+Most of the 70 left are beyond what the numbers can resolve; in others the parameters differ in scale by many powers of 10, which is what `parscale` is for. Three of them converge with fc5dce7, two at rounding level. (This table is as measured then; v0.12 below.)
+
+**Fourth review (v0.12).** Codex reviewed v0.11 (commit d15c55f): "do not approve", nothing of high severity. All findings were reproduced and are fixed:
+- **Lower limit of the radius.** It was 4 x machine precision x max(1, length of the point), and stopped searches whose minimum is closer than that to a start at 0. Now only steps that change no parameter, or 40 rejections in a row, end the search.
+- **Uphill steps.** v0.11 could accept a visible rise of the value of up to 1e-12 x max(1, absolute value). See step 3 for what counts as visible now. What is left: a function that is not convex, at a point where its Hessian shows no negative curvature, can rise by up to that much.
+- **Smallest and largest numbers.** The root search for the multiplier ends at the smallest number there is, not at 2e-308; a step longer than the radius is shortened; differences of eigenvalues no longer overflow.
+- **Tests** for all of this, for accepted values, and for infinite elements in a Newton step.
+- **The problems behind the numbers here** are in `bench/convergence.R`.
+
+| `bench/convergence.R` | fc5dce7 | v0.12 |
+|---|---|---|
+| `ordinary`: 600 problems, every point and every returned value | | identical |
+| `random`: 1,500 convex functions, converged | 866 | 1,430 |
+| `kinds`: 31 kinds, 60 each, at the iteration limit | 1 | 0 |
+| `noise`: 8 kinds, 200 each, at the limit of 1,000 iterations | 14 | 3 |
+
+Of the 1,500, fc5dce7 solves two that v0.12 does not (seeds 123 and 441; 510 and 686, named in the third review, converge now). Their parameters have scales from 1e-9 or 1e-6 to 5, and both are solved with `parscale`. So are all 14 of the 70 left in which single parameters have the different scales. In the other 56 the scales belong to directions across the parameters; `parscale` solves 15 of them. Where a search can only end at rounding level (`gterm = 0`), v0.12 calls `fn` more often before it gives up: 12 instead of 8 times in a logistic regression.
 
 **Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.

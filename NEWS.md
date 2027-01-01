@@ -6,7 +6,8 @@ First version, not released.
   the value hides its changes, works for functions with very large, very small or very
   different scales, ends at once when a step is too short to change the point, and sets `step_boundary` for a Newton step that ends exactly on the radius.
   Searches whose steps show in the value take the same path as before. Commit c85ebef
-  had a first version of these changes that could go round in circles.
+  had a first version of these changes that could go round in circles, and d15c55f
+  one that could accept small steps uphill.
 
 * `trust_compat()`: the function `trust()` of package trust 0.1-9 in C.
 * `trust_fast()`: value and gradient separate from the Hessian, steps by Cholesky

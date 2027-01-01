@@ -212,7 +212,7 @@ SEXP C_trust_compat(SEXP fn0, SEXP fn1, SEXP par, SEXP shape, SEXP rinit, SEXP r
 
         double lambda;
         int type;
-        const int code = tf_eig_step(&e, r, pow(DBL_EPSILON, 0.25), 1, s, &lambda, &type);
+        const int code = tf_eig_step(&e, r, pow(DBL_EPSILON, 0.25) / 2.0, 1, s, &lambda, &type);
         if (code == TF_NAN) error(NAN_COMPARISON);
         if (code == TF_NOROOT) warning("_NOT_ converged in %d iterations", 1000);
 

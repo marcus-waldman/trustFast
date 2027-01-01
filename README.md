@@ -127,6 +127,8 @@ OPENBLAS_NUM_THREADS=1 Rscript bench/speed.R
 - `SPEC.md`: what the package must do and why, and what the build changed.
 - `src/fast.c`, `src/compat.c`: the two solvers. `src/step.c`: the step.
   `src/root.c`: the root search. `src/linalg.c`: eigendecomposition and products.
+- `bench/convergence.R`: invented problems, many of them very hard, for checking
+  changes of the solver. `bench/speed.R`: speed.
 - `tests/testthat/test-trust-record.R` records what `trust` does;
   `test-compat.R` compares the port with it. Tests use standard functions and
   invented data only.

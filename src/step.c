@@ -9,6 +9,7 @@ typedef struct {
                                    c2: length of gq where beta = 0 */
     int port;
     double *u;                  /* p numbers, scratch; not with port */
+    double unit;                /* beta, c2 and lambda are multiplied by this */
 } secular;
 
 /* 1 / length of a vector with the sum of squares given. Where squares overflow
@@ -28,7 +29,7 @@ static double fred(double beep, void *data)
     if (beep == 0.0)
         return z->c2 > 0.0 ? -1.0 / z->r : z->c1 - 1.0 / z->r;
     for (int i = 0; i < z->p; i++) {
-        const double u = z->gq[i] / (z->beta[i] + beep);
+        const double u = z->unit * z->gq[i] / (z->beta[i] + beep);
         sum += u * u;
         if (!z->port) z->u[i] = u;
     }
@@ -44,7 +45,7 @@ static void back(const tf_eig *e, const double *w, double *s)
 }
 
 /* Step for the decomposition in e and the radius r. tol is the tolerance of
-   the root search in the sense of uniroot. Between the two hard cases rounding
+   the root search, half of that of uniroot. Between the two hard cases rounding
    can give 0/0 or the root of a negative number: with port the result is then
    NaN, as in trust, otherwise the limit, which is a good step. Returns TF_NAN where a comparison
    in trust would be one with NaN, TF_NOROOT if the root search did not end
@@ -71,16 +72,21 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
         }
     }
 
+    /* Differences of eigenvalues, and lengths of the gradient, could overflow
+       where the largest numbers are close to the limit. Otherwise nothing is
+       scaled: that would lose small numbers. */
+    const double unit = !port && fmax(tf_maxabs(p, val), tf_maxabs(p, gq)) > 1e300
+        ? 1.0 / 1024.0 : 1.0;
     long double s1 = 0.0, s2 = 0.0, s3 = 0.0;
     int imin = -1;
     for (int i = 0; i < p; i++) {
-        beta[i] = val[i] - lmin;
+        beta[i] = unit * val[i] - unit * lmin;
         s3 += gq[i] * gq[i];
         if (beta[i] == 0.0) {
             if (imin < 0) imin = i;
             s2 += gq[i] * gq[i];
         } else {
-            const double u = gq[i] / beta[i];
+            const double u = unit * gq[i] / beta[i];
             s1 += u * u;
         }
     }
@@ -91,17 +97,18 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
     double n1inv = sqrt(1.0 / c1), n2 = sqrt(c2), n3 = sqrt(c3);
     int far = c1 > r * r;
     if (!port) {
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : gq[i] / beta[i];
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : unit * gq[i] / beta[i];
         const double n1 = tf_length(p, w);
         n1inv = inverse(c1, 0, p, w);
         if (!(c1 > 1e-280 && c1 < 1e300)) far = n1 > r;
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? gq[i] : 0.0;
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? unit * gq[i] : 0.0;
         n2 = tf_length(p, w);
-        n3 = tf_length(p, gq);
+        for (int i = 0; i < p; i++) w[i] = unit * gq[i];
+        n3 = tf_length(p, w);
     }
 
     if (n2 > 0.0 || far) {
-        secular z = { p, gq, beta, n1inv, n2, r, port, w };
+        secular z = { p, gq, beta, n1inv, n2, r, port, w, unit };
         const double dn = n2 / r, up = n3 / r;
         const double fup = fred(up, &z);
         double root;
@@ -113,15 +120,15 @@ int tf_eig_step(tf_eig *e, double r, double tol, int port, double *s, double *la
             const double fdn = fred(dn, &z);
             if (ISNAN(fdn)) return TF_NAN;
             root = fdn >= 0.0 ? dn
-                : tf_zero(fred, &z, dn, up, fdn, fup, tol / 2.0, 1000, &ok);
+                : tf_zero(fred, &z, dn, up, fdn, fup, tol, 1000, &ok);
         }
         for (int i = 0; i < p; i++) 
-            w[i] = !port && gq[i] == 0.0 ? 0.0 : gq[i] / (beta[i] + root);
+            w[i] = !port && gq[i] == 0.0 ? 0.0 : unit * gq[i] / (beta[i] + root);
         back(e, w, s);
-        *lambda = root - lmin;
+        *lambda = root / unit - lmin;
     } else {
         *type = TF_HARD_HARD;
-        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : gq[i] / beta[i];
+        for (int i = 0; i < p; i++) w[i] = beta[i] == 0.0 ? 0.0 : unit * gq[i] / beta[i];
         back(e, w, s);
         long double sum = 0.0;
         for (int i = 0; i < p; i++) sum += s[i] * s[i];
@@ -288,13 +295,20 @@ int tf_step(tf_work *w, const double *B, const double *g, double r, double *s,
         tf_eig_decompose(&w->e, B, g);
         w->eig = 1;
     }
-    /* The root search goes on to rounding level here. The tolerance that trust
-       uses is absolute and can be larger than lambda itself. */
-    if (tf_eig_step(&w->e, r, DBL_MIN, 0, s, &info->lambda, &info->type) == TF_NAN)
+    /* The root search goes on to rounding level here: the tolerance is the smallest
+       number there is. The one that trust uses is absolute and can be larger than
+       lambda itself. TF_NOROOT is no error: the last point is a good one, and the
+       length is checked below. */
+    if (tf_eig_step(&w->e, r, ldexp(1.0, -1074), 0, s, &info->lambda, &info->type) == TF_NAN)
         return TF_NAN;
     if (!R_FINITE(info->lambda)) return TF_NAN;
     if (info->lambda < 0.0) info->lambda = 0.0;
     info->norm = tf_length(p, s);
+    if (info->norm > (1.0 + LENGTH_TOL) * r && R_FINITE(info->norm)) {
+        /* lambda has too few digits, near the smallest numbers */
+        for (int i = 0; i < p; i++) s[i] *= r / info->norm;
+        info->norm = tf_length(p, s);
+    }
     multiply(w, B, s);
     predict(w, g, s, info);
     return R_FINITE(info->norm) && R_FINITE(info->pred) ? TF_OK : TF_NAN;

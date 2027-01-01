@@ -540,3 +540,118 @@ test_that("the slope at the new point decides, not the average slope", {
   expect_equal(end(-1), 2)      # still falls at 2
   expect_equal(end(2), 1)       # rises at 2, although the average slope is negative
 })
+
+# values at the accepted points, in order
+accepted <- function(f, ...) {
+  v <- c()
+  o <- trust_fast(f, function(x, out) { v <<- c(v, out$value); out$hessian }, ...)
+  expect_equal(o$status, "converged")
+  v
+}
+
+test_that("no step is accepted whose value visibly rises", {
+  cycle <- function(k, c) {
+    d <- 1e-5; a <- 20; c0 <- acosh(sqrt(15)) / a
+    function(x) {
+      u <- x[1] / d; z <- a * (u - c0)
+      list(value = c + k * (0.75 / a * (logcosh(z) - logcosh(-a * c0)) - 0.25 * u) + sum(x[-1]^2) / 2,
+           gradient = c(k / d * (0.75 * tanh(z) - 0.25), x[-1]),
+           hessian = diag(c(k / d^2 * 0.75 * a / cosh(z)^2, rep(1, 38))))
+    }
+  }
+  eps <- .Machine$double.eps
+  v <- accepted(cycle(1e-12, 0), rep(0, 39), 1, 1e6, gterm = 1e-10, iterlim = 1000)
+  expect_lt(max(diff(v)), 10 * eps)
+  v <- accepted(cycle(1e-10, -600), rep(0, 39), 1, 1e6, gterm = 1e-10, iterlim = 1000)
+  expect_lt(max(diff(v)), 6000 * eps)
+  # negative curvature at the start; the value rises on the way to 1
+  f <- function(x) list(value = 1e-12 * (-x^2 / 2 + 2 * x^4 - 8 * x^6 / 6 + x^8 / 16),
+                        gradient = 1e-12 * (-x + 8 * x^3 - 8 * x^5 + x^7 / 2),
+                        hessian = matrix(1e-12 * (-1 + 24 * x^2 - 40 * x^4 + 3.5 * x^6)))
+  expect_lt(max(diff(accepted(f, 0, 1, 10, gterm = 1e-10 * 1e-8))), 10 * eps)
+})
+
+test_that("noise in the value is not taken for a rise", {
+  # Newton steps close to the minimum, where the value only shows noise
+  n <- 0
+  for (seed in 1:30) {
+    f <- logistic(5, seed, 200)
+    noisy <- function(x) { o <- f(x); o$value <- o$value + 1e-11 * runif(1, -1, 1); o }
+    o <- fast(list(noisy, rep(0, 5), 1, 1e6), gterm = 1e-9)
+    expect_equal(o$status, "converged", info = paste(seed)); n <- n + o$n_hess
+  }
+  expect_lt(n / 30, 7)
+})
+
+test_that("the radius may become far smaller than the parameters' unit", {
+  A <- 1e-7; d <- 1e-16; z0 <- atanh(0.945)
+  f <- function(x) {
+    z <- x[1] / d + z0
+    list(value = -600 + A * d * (logcosh(z) - logcosh(z0) - 0.88 * x[1] / d) + sum(x[-1]^2) / 2,
+         gradient = c(A * (tanh(z) - 0.88), x[-1]), hessian = diag(c(A / d / cosh(z)^2, rep(1, 38))))
+  }
+  o <- study(f)
+  expect_equal(o$status, "converged")
+  expect_equal(o$par[1] / d, atanh(0.88) - z0, tolerance = 0.01)
+  # a gradient that is wrong at 0, where every step changes the point
+  o <- fast(list(function(x) list(value = abs(x), gradient = 1, hessian = matrix(1)), 0, 1, 5))
+  expect_equal(o$status, "no further progress"); expect_lt(o$iterations, 100)
+})
+
+test_that("steps near the largest and the smallest numbers", {
+  step <- function(B, g, r) .Call(C_step, B, g, r)
+  want <- step(diag(c(1, 0)), c(1, 1), 1)
+  for (k in c(1e-308, 1e-310)) {                # multipliers with few digits
+    o <- step(diag(c(k, 0)), c(k, k), 1)
+    expect_equal(o$step, want$step, tolerance = 1e-6, info = paste(k))
+    expect_equal(o$lambda / k, want$lambda, tolerance = 1e-6, info = paste(k))
+  }
+  expect_lte(sqrt(sum(step(diag(c(1e-320, 0)), c(1e-320, 1e-320), 1)$step^2)), 1.001)
+  # the difference of the eigenvalues is above the largest number
+  expect_equal(step(diag(c(-1e308, 1e308)), c(1, 1e308), 1)$step[, 1], -c(sqrt(0.75), 0.5))
+  # the Newton step has infinite elements: the boundary step is the answer
+  Q <- matrix(c(1, 1, 1, 1, 1, -1, 1, -1, 1, 1, -1, -1, 1, -1, -1, 1), 4) / 2
+  g <- c(1, 1, 1, -1)
+  expect_equal(step(Q %*% (c(1, 2, 3, 4) * 1e-310 * t(Q)), g, 1)$step[, 1], -g / 2)
+})
+
+test_that("three hard convex problems that an earlier version solved", {
+  # seeds of bench/convergence.R
+  random <- function(s) {
+    set.seed(s)
+    p <- sample(c(1, 2, 5), 1); m <- rnorm(p) * 10^runif(p, -6, 2)
+    d <- pmax(abs(m), 1e-8) * 10^runif(p, -4, 1); A <- 10^runif(p, -9, -1)
+    C <- sample(c(0, 0, 1, 1e5, 1e10), 1); K <- 10^sample(c(0, 0, -6, -12), 1)
+    Q <- if (p > 1) qr.Q(qr(matrix(rnorm(p^2), p))) else matrix(1)
+    if (s %% 2) Q <- diag(p)
+    list(f = function(x) {
+      u <- drop(crossprod(Q, x) - crossprod(Q, m)) / d
+      H <- Q %*% (K * A / d / cosh(pmin(abs(u), 300))^2 * t(Q))
+      list(value = C + K * sum(A * d * logcosh(u)), gradient = K * drop(Q %*% (A * tanh(u))),
+           hessian = (H + t(H)) / 2)
+    }, p = p, d = d, limit = 1e-4 * K * min(A))
+  }
+  for (s in c(510, 686)) {
+    P <- random(s)
+    o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit, iterlim = 1000)
+    expect_equal(o$status, "converged", info = paste(s))
+  }
+  # parameters on scales from 1e-9 to 1: parscale is needed
+  P <- random(441)
+  o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit * min(P$d) / 10, iterlim = 1000,
+            parscale = 1 / P$d)
+  expect_lte(max(abs(o$gradient)), P$limit)
+})
+
+test_that("a step is never longer than the radius, and rejected steps end the search", {
+  # the smallest numbers: the multiplier has one or two digits
+  for (k in c(5e-324, 2e-323, 5e-323)) for (a in 0:1) {
+    s <- .Call(C_step, diag(c(k, a * k)), c(k, k), 1)$step
+    expect_lte(sqrt(sum(s^2)), 1.001)
+  }
+  # no step from 0 is any good, however short
+  f <- function(x) list(value = if (x == 0) 0 else 1, gradient = 1, hessian = matrix(1))
+  o <- fast(list(f, 0, 1, 1), iterlim = 1000)
+  expect_equal(o[c("status", "iterations", "par")],
+               list(status = "no further progress", iterations = 40L, par = 0))
+})

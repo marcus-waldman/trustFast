@@ -200,7 +200,7 @@ str(o)
 \code{"iteration limit"} & \code{iterlim} iterations were not enough. Look at the trace
   before you raise the limit \\
 \code{"no further progress"} & The function changes by no more than rounding error, or
-  the radius has shrunk to that level. Look at the gradient. If it is small, \code{gterm}
+  shorter and shorter steps did not help. Look at the gradient. If it is small, \code{gterm}
   was stricter than \code{fn} is accurate. If not, check the derivatives
   (Section~\ref{sec:check}) \\
 \code{"not finite at the start"} & The value or the gradient at \code{par} is not finite \\
@@ -422,7 +422,8 @@ for each accepted step.
 When both changes are so small that rounding could hide a decrease, at most
 $10^{-12}\max(1, |f|)$, a low ratio alone does not reject the step. The gradients at its two ends then decide. In
 short, the step is accepted if the function still falls at the new point, by
-$s'g_{\text{new}}$, or if the gradient is shorter than all before it. \textbf{If all values
+$s'g_{\text{new}}$, or if the gradient is shorter than all before it, and if the value does
+not visibly rise. \textbf{If all values
 of your function are smaller than about $10^{-12}$, multiply it by a constant}, and
 \code{gterm} too. Otherwise the value cannot guide the search.
 
