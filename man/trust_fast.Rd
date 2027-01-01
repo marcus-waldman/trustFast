@@ -1,0 +1,93 @@
+\name{trust_fast}
+\alias{trust_fast}
+\title{Trust Region Optimization with Few Hessians}
+\description{
+  Minimizes or maximizes a function with known gradient and Hessian by a trust
+  region method. The Hessian is asked for only at the start and at accepted
+  points, and the steps are found by Cholesky factorization where the Hessian
+  is positive definite.
+}
+\usage{
+trust_fast(fn, hess, par, rinit, rmax, parscale = NULL, iterlim = 100,
+           minimize = TRUE, gterm = 1e-6, trace = FALSE)
+}
+\arguments{
+  \item{fn}{function of the parameters that returns a list with the elements
+    \code{value} (one number) and \code{gradient} (one number for each
+    parameter). The list may hold further elements; see \code{hess}. Where the
+    function is not defined, it may return \code{list(value = Inf)}
+    (\code{-Inf} when maximizing) or a value that is \code{NA} or \code{NaN};
+    such a point is rejected.}
+  \item{hess}{function that returns the Hessian, a numeric matrix. If it has an
+    argument named \code{out}, it is called as \code{hess(par, out = )} with
+    the whole list that \code{fn} returned at the same point, so that nothing
+    has to be computed twice. Otherwise it is called as \code{hess(par)}.
+    \strong{Only the lower triangle of the matrix is read.}}
+  \item{par}{start, a numeric vector. Its names are kept.}
+  \item{rinit, rmax}{radius of the trust region at the start, and the largest
+    radius allowed.}
+  \item{parscale}{\code{NULL} or one positive number for each parameter. The
+    solver works with \code{par * parscale}; the radius and \code{gterm} refer
+    to these scaled parameters.}
+  \item{iterlim}{largest number of iterations, rejected steps included.}
+  \item{minimize}{\code{FALSE} to maximize.}
+  \item{gterm}{largest absolute element allowed in the gradient, after division
+    by \code{parscale}, at the solution.}
+  \item{trace}{\code{TRUE} to print one line for each iteration.}
+}
+\details{
+  There is no \code{...} argument: data reach \code{fn} and \code{hess} through
+  their environment.
+
+  For a series of similar problems, pass \code{par} and \code{radius} of the
+  last result as \code{par} and \code{rinit}.
+
+  \strong{The method does not show that a minimum exists.} Where none exists,
+  the gradient can still fall below \code{gterm} while the parameters grow, and
+  the status is then \code{"converged"}. A long last step on the boundary of the
+  trust region is the usual sign (\code{step_length}, \code{step_boundary}).
+
+  A Hessian that is not finite, and any return of the wrong type or length, is
+  an error.
+}
+\value{
+  A list:
+  \item{par}{the parameters at the end.}
+  \item{value, gradient, hessian}{what \code{fn} and \code{hess} returned there.}
+  \item{status}{\describe{
+    \item{\code{"converged"}}{the gradient is within \code{gterm} and the Hessian
+      has no negative eigenvalue beyond rounding. At a saddle point the search
+      goes on.}
+    \item{\code{"iteration limit"}}{\code{iterlim} was reached.}
+    \item{\code{"no further progress"}}{changes of the value are down to rounding
+      error, or the radius is. Common when \code{gterm} is smaller than the
+      accuracy of \code{fn} allows; it can also mean that the gradient is wrong.}
+    \item{\code{"not finite at the start"}}{the value or the gradient at
+      \code{par} is not finite. \code{hess} was not called.}}}
+  \item{iterations}{number of iterations.}
+  \item{radius}{the radius at the end.}
+  \item{n_fn, n_hess}{number of calls of \code{fn} and of \code{hess}.}
+  \item{step_length, step_boundary}{length of the last accepted step, and
+    whether it was on the boundary of the trust region; 0 and \code{FALSE} if
+    no step was accepted.}
+}
+\seealso{\code{\link{trust_compat}} for the interface of package \pkg{trust}.}
+\examples{
+# Logistic regression with a small penalty. fn hands the fitted
+# probabilities to hess.
+set.seed(1)
+X <- cbind(1, matrix(rnorm(400), 100))
+y <- rbinom(100, 1, plogis(X[, 2]))
+fn <- function(b) {
+  eta <- drop(X \%*\% b)
+  pr <- plogis(eta)
+  list(value = sum(log1p(exp(eta)) - y * eta) + sum(b^2) / 2,
+       gradient = drop(crossprod(X, pr - y)) + b,
+       pr = pr)
+}
+hess <- function(b, out) crossprod(X * sqrt(out$pr * (1 - out$pr))) + diag(5)
+o <- trust_fast(fn, hess, rep(0, 5), rinit = 1, rmax = 100)
+o$status
+o$par
+}
+\keyword{optimize}

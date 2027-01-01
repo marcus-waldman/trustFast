@@ -1,6 +1,6 @@
-# trustFast: specification, draft v0.7
+# trustFast: specification, draft v0.8
 
-Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. Nothing is built yet. Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
+Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. Steps 1 to 3 of section 10 are built; **section 12 lists what v0.8 changed and measured.** Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
 
 ## 1. Purpose
 
@@ -142,3 +142,34 @@ Each step ends with all tests passing.
 ## 11. Who builds it
 
 Opus writes the code and Fable reviews it **(PI, 2027-01-01)**. The trustFast session directs the work. Codex is not used.
+
+## 12. Changes and results from the build (v0.8, 2027-01-01, claude, trustFast session)
+
+Not reviewed yet. Sections 1 to 11 are as in v0.7.
+
+**Changes**
+- **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.
+- **Names on the objective's value.** If `objfun` returns a named value, `trust` carries the name into `rho`, `valpath` and `valtry`. `trust_compat` leaves it out.
+- **`trust_compat` keeps a bug of `trust`:** maximizing with `blather = TRUE`, an error at the first trial point ends in "invalid argument to unary operator".
+- **Path of `trust_compat`:** its memory grows by doubling, because `iterlim` can be far larger than the number of steps. All other memory is allocated once.
+- **Hessian not finite at the start** is an error, as at any other point. "Not finite at the start" is for value and gradient.
+- **Last step** in the value of `trust_fast` is the last accepted one.
+- **Limits in the tests of the step** have an allowance for the rounding error of B s (4 x machine precision x norm of B x length). At condition number 1e12 to 1e15 that error is as large as the limits.
+- **valgrind** is not installed here. In its place: address and undefined behavior sanitizers of gcc, all tests, nothing found. They do not show leaks; the package never calls `malloc`. valgrind is still to be run.
+
+**Speed** (`bench/speed.R`, one run on this workstation, one thread, load about 2 from other work). Microseconds per solve, median over 50 problems (95th percentile). The logistic regressions have a penalty.
+
+| Problem | Parameters | Package alone: `trust` | `trust_compat` | `trust_fast` | Times faster | Whole solve: `trust` | `trust_fast` | Times faster |
+|---|---|---|---|---|---|---|---|---|
+| Logistic, few rows | 5 | 230 (306) | 69 (76) | 25 (30) | 9.2 | 378 (481) | 97 (116) | 3.9 |
+| | 20 | 562 (656) | 279 (308) | 51 (60) | 10.7 | 792 (915) | 183 (234) | 4.2 |
+| | 40 | 1222 (1438) | 880 (1021) | 113 (132) | 11.1 | 1609 (1838) | 342 (377) | 4.5 |
+| | 100 | 5958 (6706) | 5316 (5830) | 550 (591) | 10.7 | 7165 (8042) | 1512 (1565) | 4.7 |
+| Logistic, 2,000 rows | 5 | 219 (328) | 69 (82) | 25 (28) | 8.4 | 1025 (1262) | 564 (682) | 1.6 |
+| | 20 | 393 (412) | 224 (231) | 40 (46) | 9.5 | 1770 (1845) | 979 (1174) | 1.7 |
+| | 40 | 910 (919) | 699 (709) | 77 (88) | 11.7 | 3176 (3244) | 1627 (1944) | 1.9 |
+| | 100 | 4510 (4626) | 4151 (4226) | 357 (368) | 12.6 | 10834 (12585) | 5522 (7426) | 2.0 |
+| Indefinite | 5 | 448 (628) | 95 (114) | 43 (54) | 10.8 | 566 (796) | 112 (135) | 5.3 |
+| | 40 | 2625 (3826) | 1539 (2259) | 920 (1292) | 2.8 | 2966 (4321) | 1135 (1565) | 2.6 |
+
+The goal of section 9 (5 times at 40 parameters, positive definite) is met. The stopping rules differ (gradient at most 1e-6 against change below 1.5e-8), and so do the numbers of steps.
