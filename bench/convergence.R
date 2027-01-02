@@ -9,6 +9,8 @@
 #   Rscript bench/convergence.R ordinary a.rds   600 ordinary problems: saves every point
 #                                                and result. Run it with two versions
 #                                                (R_LIBS) and compare with identical().
+#   Rscript bench/convergence.R nonlinear b.rds  6,000 ordinary convex problems with narrow
+#                                                and broad directions: saves as above
 # A failure is no error: many of the problems go beyond what the numbers can resolve.
 suppressMessages(library(trustFast))
 arg <- commandArgs(TRUE)
@@ -91,6 +93,24 @@ count <- function(kinds, seeds) for (k in kinds) {
               mean(sapply(r, `[[`, "n_hess")), max(sapply(r, function(o) max(abs(o$gradient))))))
 }
 extra <- c("lcosh0", "indef0c")
+
+## Ordinary convex problems: narrow smooth kinks, and a weak penalty on the rest
+nonlinear <- function(s) {
+  set.seed(s)
+  p <- sample(2:8, 1); q <- sample(1:p, 1)
+  d <- 10^runif(q, -3.5, 0); A <- 10^runif(q, -1.5, 0.5)
+  M <- matrix(rnorm(q * p), q)
+  if (s %% 2) M <- diag(p)[1:q, , drop = FALSE]
+  m <- rnorm(p) * 10^runif(p, -1, 1); k <- 10^runif(p, -3, 0)
+  c <- rnorm(p) * 10^runif(p, -1, 2) * (runif(p) < 0.5)
+  fn <- function(x) {
+    u <- drop(M %*% (x - m)) / d
+    list(value = sum(A * d * logcosh(u)) + sum(k * (x - c)^2) / 2,
+         gradient = drop(crossprod(M, A * tanh(u))) + k * (x - c),
+         hessian = crossprod(M * sqrt(A / d) / cosh(pmin(abs(u), 300))) + diag(k, p))
+  }
+  go(fn, rep(0, p), 1, 1e6, 1e-10)
+}
 switch(arg[1],
   random = if (length(arg) != 2) {
     seeds <- if (length(arg) == 3) as.integer(arg[2]):as.integer(arg[3]) else 1:1500
@@ -109,4 +129,9 @@ switch(arg[1],
       for (s in 1:150) r[[paste(k, s)]] <- do.call(go, F[[k]](s))
     saveRDS(r, arg[2])
   },
-  stop("give one of: random, kinds, noise, ordinary"))
+  nonlinear = {
+    r <- lapply(1:6000, nonlinear)
+    print(table(sapply(r, function(a) a$o$status)))
+    saveRDS(r, arg[2])
+  },
+  stop("give one of: random, kinds, noise, ordinary, nonlinear"))

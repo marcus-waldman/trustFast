@@ -290,17 +290,18 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
 
         const int interior = info.type == TF_NEWTON || info.type == TF_NEWTON_CHOL;
         const double used = r;
-        int accept = 0;
+        int accept = 0, hidden = 0;     /* hidden: change at rounding level */
         double newmax = 0.0;
         if (usable) {
             const double change = trial->f - cur->f;
             const double small = ROUNDING * fmax(1.0, fabs(cur->f));
             newmax = tf_maxabs(p, trial->g);
             const double size = fmax(fabs(change), fabs(info.pred));
+            hidden = size <= small;
             double ratio = info.pred < 0.0 ? change / info.pred : R_NegInf;
             accept = ratio >= 0.25;
             /* a value more than that above the best one has really risen */
-            if (!accept && size <= small && trial->f <= pg.best + small) {
+            if (!accept && hidden && trial->f <= pg.best + small) {
                 for (size_t i = 0; i < P; i++) {
                     s[i] = trial->x[i] - cur->x[i];
                     if (pr.ps) s[i] *= pr.ps[i];
@@ -333,13 +334,14 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             last_boundary = !interior || info.norm >= used;
             /* Steps to and fro at the same radius: a narrow direction is crossed
                again and again, and the others hardly move. A shorter radius lets
-               the narrow one settle. */
+               the narrow one settle. Only at rounding level: elsewhere such steps
+               can be good ones, and a shorter radius the start of a slow drift. */
             double turn = 0.0;
             for (size_t i = 0; i < P; i++) {
                 turn += s[i] * before[i];
                 before[i] = s[i];
             }
-            turns = !interior && r == used && turn < 0.0 ? turns + 1 : 0;
+            turns = hidden && !interior && r == used && turn < 0.0 ? turns + 1 : 0;
             if (turns >= ZIGZAG) {
                 r = info.norm / 4.0;
                 turns = 0;
@@ -350,6 +352,7 @@ SEXP C_trust_fast(SEXP env, SEXP par, SEXP rinit, SEXP rmax_, SEXP parscale,
             /* No lower limit for the radius, and none for rejected steps in a row:
                neither shows that shorter steps are useless. Steps too short to
                change x end the search above. */
+            turns = 0;
             r = info.norm / 4.0;
             if (!(r > 0.0)) status = ST_NOPROGRESS;
         }

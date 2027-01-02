@@ -615,7 +615,7 @@ test_that("steps near the largest and the smallest numbers", {
   expect_equal(step(Q %*% (c(1, 2, 3, 4) * 1e-310 * t(Q)), g, 1)$step[, 1], -g / 2)
 })
 
-test_that("four hard convex problems that an earlier version solved", {
+test_that("five hard convex problems that an earlier version solved", {
   # seeds of bench/convergence.R
   random <- function(s) {
     set.seed(s)
@@ -631,12 +631,12 @@ test_that("four hard convex problems that an earlier version solved", {
            hessian = (H + t(H)) / 2)
     }, p = p, d = d, limit = 1e-4 * K * min(A))
   }
-  for (s in c(123, 441, 510, 686)) {
+  for (s in c(107, 123, 441, 510, 686)) {
     P <- random(s)
     o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit, iterlim = 1000)
     expect_equal(o$status, "converged", info = paste(s))
     # 123 and 441: steps to and fro across the narrowest direction
-    if (s < 500) expect_lt(o$iterations, 200)
+    if (s %in% c(123, 441)) expect_lt(o$iterations, 200)
   }
   # the same with parscale, and the limit for the gradient as it was
   P <- random(441)
@@ -698,4 +698,46 @@ test_that("the smallest numbers next to the largest, and extreme radii", {
   expect_equal(abs(o$step[1]) / 1e-200, 1); expect_equal(o$pred / -5e-201, 1)
   o <- step(matrix(-1e-200), 0, 1e160)
   expect_equal(abs(o$step[1]) / 1e160, 1); expect_equal(o$pred / -5e119, 1)
+})
+
+test_that("steps to and fro that are visible in the value keep the radius", {
+  # a narrow direction next to a broad one with a weak penalty. With a shorter radius
+  # the broad one only drifts, and 1,000 iterations are not enough
+  d <- 0.002084
+  f <- function(x) {
+    u <- (x[1] - 0.135) / d
+    list(value = 0.43 * d * (logcosh(u) - logcosh(-0.135 / d)) + 0.0038 * (x[2]^2 - 250 * x[2]) / 2 +
+           sum(x[-(1:2)]^2) / 2,
+         gradient = c(0.43 * tanh(u), 0.0038 * (x[2] - 125), x[-(1:2)]),
+         hessian = diag(c(0.43 / d / cosh(u)^2, 0.0038, rep(1, 37))))
+  }
+  o <- study(f)
+  expect_equal(o$status, "converged"); expect_lt(o$iterations, 300)
+  expect_equal(o$par[1:2], c(0.135, 125))
+})
+
+test_that("the predicted change is the one for the step that was made", {
+  # only the second of three equal parts of the step survives rounding
+  d <- 2^-53; X <- c(1, 1 / 32, 1); b <- c(0.4, 0.125, 0.4); k <- 1e-13
+  f <- function(x) {
+    u <- (x - X) / d
+    list(value = -600 + k * (sum(u^2) / 2 + sum(b * u)), gradient = k / d * (u + b),
+         hessian = diag(k / d^2, 3))
+  }
+  for (ps in list(NULL, c(2, 3, 4))) {
+    o <- fast(list(f, X, 1, 1e6), gterm = 1e-10, iterlim = 1, parscale = ps)
+    expect_equal((o$par - X) / d, c(0, -0.125, 0))
+  }
+})
+
+test_that("steps without a new shortest gradient are limited in number", {
+  # the value is too coarse, the gradient grows: nothing but the limit ends this
+  f <- function(x) list(value = 1e10 - 1e-14 * (x + x^2 / 2), gradient = -1e-14 * (1 + x),
+                        hessian = matrix(-1e-14))
+  o <- fast(list(f, 0, 1, 1), gterm = 1e-20, iterlim = 1000)
+  expect_equal(o$status, "no further progress"); expect_lt(o$iterations, 400)
+})
+
+test_that("a multiplier above the largest number, with negative curvature", {
+  expect_error(.Call(C_step, matrix(-1e308), 1e308, 1), "no usable step")
 })

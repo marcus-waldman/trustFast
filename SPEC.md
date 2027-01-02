@@ -1,4 +1,4 @@
-# trustFast: specification, draft v0.13
+# trustFast: specification, draft v0.14
 
 Written by claude (syn-funding-cctsi-A), 2027-01-01, from a conversation with the PI, Marcus Waldman. **(PI)** marks what the PI asked for or agreed to. Everything else is a proposal, pending the PI. The package is built and reviewed; **section 12 lists what the build and the review changed, and the measurements.** Versions 0.2 and 0.6 each had an adversarial review by Fable. The second said "ready after listed fixes"; the fixes are worked in here.
 
@@ -70,7 +70,7 @@ For a series of similar problems, pass the parameters of the previous result as 
    Under the first, at most 20 steps are accepted without a new shortest gradient, and 100 with the same gradient and a flat value. So the search ends, also where the gradient is nothing but rounding error.
 4. Ratio below 1/4: reject, and set the radius to a quarter of **the length of the step**. (`trust` uses a quarter of the radius and can repeat the same step.) The Hessian is not asked for again. Stop with "no further progress" if a step is too short to change any parameter, or the radius is no longer a positive number. This says that the model at this point gives no usable step, not that no better point exists. There is no lower limit for the radius, and none for rejected steps in a row.
 5. Otherwise accept (also by the gradient, step 3). If the ratio is above 3/4 and the step is not an interior Newton step: double the radius, up to `rmax`.
-   After 3 accepted steps on the boundary in a row that each turn back on the one before (negative product) at an unchanged radius: set the radius to a quarter of the step. Such steps cross a narrow direction to and fro, and the others hardly move.
+   After 3 accepted steps on the boundary in a row that each turn back on the one before (negative product) at an unchanged radius, all three with changes of at most `small` (step 3): set the radius to a quarter of the step. Such steps cross a narrow direction to and fro, and the others hardly move.
 6. Hessian at the new point. Not finite: error.
 
 The step is a C function of its own (B, g, radius in; step, lambda, type out) with an unexported R entry, so that tests can call it.
@@ -218,6 +218,20 @@ Of the 1,500, fc5dce7 solves two that v0.12 does not (seeds 123 and 441; 510 and
 | `noise`: 8 kinds, 200 each, at the limit of 1,000 iterations | 14 | 1 |
 
 600 further logistic regressions, with columns on scales up to 1e-3 to 1e3, took as many iterations as before.
+
+**Sixth review (v0.14).** Codex reviewed v0.13 (commit d12c904): "approve after listed fixes". It marked each finding as plausible, unlikely or implausible in real use.
+- **Fixed, plausible:** the rule for steps to and fro (section 5, step 5) also acted where the steps show in the value. There it could start a slow drift, and searches that fc5dce7 finishes in 144 iterations reached 1,000. It now acts at rounding level only.
+- **Tests added** for this, for the predicted change of the step that was made, for the limit of 20 steps, and for a multiplier above the largest number.
+- **Known limits, not fixed.** Marked implausible, and far outside what an objective can resolve: (a) with a gradient of about 5e-324 the step can fail or be too short, (b) with a radius of about 1e-310 it can fail. Marked unlikely: (c) seed 3374 of `bench/convergence.R` converges with fc5dce7 in 763 iterations and now needs more than 1,000; its scales differ by 1e12, and its gradient at the start is already below 1e-10.
+
+| `bench/convergence.R` | fc5dce7 | v0.14 |
+|---|---|---|
+| `ordinary`: 600 problems, every point and every returned value | | identical |
+| `nonlinear`: 6,000 ordinary convex problems with narrow and broad directions, `gterm = 1e-10`, every point and every returned value | | identical (5,987 converge) |
+| `random`: seeds 1 to 1,500, converged | 866 | 1,441 |
+| `random`: seeds 1,501 to 4,500, converged | 1,738 | 2,845 |
+| `kinds`: 31 kinds, 60 each, at the iteration limit | 1 | 0 |
+| `noise`: 8 kinds, 200 each, at the limit of 1,000 iterations | 14 | 2 |
 
 **Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.
