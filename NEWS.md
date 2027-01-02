@@ -8,8 +8,8 @@ First version, not released.
   Searches whose steps show in the value take the same path as before. Commit c85ebef
   had a first version of these changes that could go round in circles, and d15c55f
   and a2be7ee ones that could accept small steps uphill.
-* `trust_fast()` shortens the radius when steps at rounding level go to and fro across
-  a narrow direction. In commit d12c904 it did so for all steps, which made some
+* `trust_fast()` shortens the radius when steps go to and fro across a narrow direction
+  and change the value by at most `1e-12 * max(1, |value|)`. In commit d12c904 it did so for all steps, which made some
   ordinary searches slow.
 
 * `trust_compat()`: the function `trust()` of package trust 0.1-9 in C.

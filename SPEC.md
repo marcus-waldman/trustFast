@@ -220,7 +220,7 @@ Of the 1,500, fc5dce7 solves two that v0.12 does not (seeds 123 and 441; 510 and
 600 further logistic regressions, with columns on scales up to 1e-3 to 1e3, took as many iterations as before.
 
 **Sixth review (v0.14).** Codex reviewed v0.13 (commit d12c904): "approve after listed fixes". It marked each finding as plausible, unlikely or implausible in real use.
-- **Fixed, plausible:** the rule for steps to and fro (section 5, step 5) also acted where the steps show in the value. There it could start a slow drift, and searches that fc5dce7 finishes in 144 iterations reached 1,000. It now acts at rounding level only.
+- **Fixed, plausible:** the rule for steps to and fro (section 5, step 5) also acted where the steps show in the value. There it could start a slow drift, and searches that fc5dce7 finishes in 144 iterations reached 1,000. It now acts only where the actual and the predicted change are at most `small`.
 - **Tests added** for this, for the predicted change of the step that was made, for the limit of 20 steps, and for a multiplier above the largest number.
 - **Known limits, not fixed.** Marked implausible, and far outside what an objective can resolve: (a) with a gradient of about 5e-324 the step can fail or be too short, (b) with a radius of about 1e-310 it can fail. Marked unlikely: (c) seed 3374 of `bench/convergence.R` converges with fc5dce7 in 763 iterations and now needs more than 1,000; its scales differ by 1e12, and its gradient at the start is already below 1e-10.
 
@@ -232,6 +232,10 @@ Of the 1,500, fc5dce7 solves two that v0.12 does not (seeds 123 and 441; 510 and
 | `random`: seeds 1,501 to 4,500, converged | 1,738 | 2,845 |
 | `kinds`: 31 kinds, 60 each, at the iteration limit | 1 | 0 |
 | `noise`: 8 kinds, 200 each, at the limit of 1,000 iterations | 14 | 2 |
+
+**Check of v0.14 (commit 8028ebd).** Codex: "approve", no new fault in the code, and at least as safe as fc5dce7 for the use in the study. Two remarks:
+- The reset of the count after a rejected step had no test. It has one now (seed 189 of `bench/convergence.R`).
+- `small` is a chosen limit, and not always the limit of what the value can show. For a value near 0 a change below 1e-12 can be exact; seed 123 shortens its radius at such a change. No harm from this was found.
 
 **Changes in the build**
 - **Root search in the fallback of `trust_fast`** goes on to rounding level. The tolerance of `uniroot` (1.2e-4, absolute) can be larger than lambda, and the length would then miss the radius by more than 0.001. `trust_compat` keeps the tolerance of `uniroot`.

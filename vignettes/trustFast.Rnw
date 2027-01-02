@@ -416,7 +416,8 @@ $\rho > 3/4$, step inside & accepted & unchanged \\
 \end{tabular}
 \end{center}
 
-There is one exception, for changes of the value at rounding level: when three boundary steps
+There is one exception, for very small changes of the value (at most
+$10^{-12}\max(1, |f|)$): when three boundary steps
 in a row turn back on the one before, the radius is set to a quarter of the step. Such steps
 go to and fro across a narrow direction. If a search takes many boundary steps of the same
 length, try \code{parscale}.

@@ -638,6 +638,11 @@ test_that("five hard convex problems that an earlier version solved", {
     # 123 and 441: steps to and fro across the narrowest direction
     if (s %in% c(123, 441)) expect_lt(o$iterations, 200)
   }
+  # a rejected step ends a series of steps to and fro: here one comes in between, and the
+  # radius would be a quarter of this if the steps before it still counted
+  P <- random(189)
+  o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit, iterlim = 10)
+  expect_equal(o$radius, 0.125, tolerance = 0.01)
   # the same with parscale, and the limit for the gradient as it was
   P <- random(441)
   o <- fast(list(P$f, rep(0, P$p), 1, 1e6), gterm = P$limit * min(P$d) / 10, iterlim = 1000,
